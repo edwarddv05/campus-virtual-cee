@@ -119,7 +119,8 @@ La PC servidor del CEE tiene Windows. `instalar-servidor.bat` (clic derecho > Ej
 Con certificado (HTTPS):
 
 ```powershell
-.\scripts\servidor\instalar-servidor.ps1 -Dominio campus.cee.uni.edu.pe -Certificado C:\certs\campus.pem -ClavePrivada C:\certs\campus.key -CorreoAdmin soporte@cee.uni.edu.pe -DestinoRespaldo D:```
+.\scripts\servidor\instalar-servidor.ps1 -Dominio campus.cee.uni.edu.pe -Certificado C:\certs\campus.pem -ClavePrivada C:\certs\campus.key -CorreoAdmin soporte@cee.uni.edu.pe -DestinoRespaldo D:\respaldos-cee
+```
 
 Sin `-Certificado` funciona solo por HTTP, para pruebas en la red local. Si no hay certificado institucional, [win-acme](https://www.win-acme.com/) obtiene uno gratis de Let's Encrypt (el dominio debe apuntar a la PC y el puerto 80 debe estar abierto desde internet). No carga los datos de ejemplo, salvo con `-ConDatosDemo`. La contraseña del usuario `admin` y las de la base de datos quedan en `C:\CEE-Campus\credenciales.txt`, que solo pueden leer los administradores.
 
@@ -138,8 +139,7 @@ Para actualizar el tema, vuelve a ejecutar el script: omite lo ya instalado. Ten
 Restart-Service cee-apache, cee-postgresql
 ```
 
-Para restaurar un respaldo: detén `cee-apache`, ejecuta `pg_restore --clean -h 127.0.0.1 -U moodle -d moodle C:\CEE-Campus
-espaldos\moodle-<fecha>.dump` y copia de vuelta `respaldos\moodledata` con `robocopy`.
+Para restaurar un respaldo: detén `cee-apache`, ejecuta `pg_restore --clean -h 127.0.0.1 -U moodle -d moodle C:\CEE-Campus\respaldos\moodle-<fecha>.dump` y copia de vuelta `respaldos\moodledata` con `robocopy`.
 
 ### Diferencias con un servidor Linux
 
