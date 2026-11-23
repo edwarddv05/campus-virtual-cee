@@ -1,0 +1,31 @@
+{{!
+    This file is part of Moodle - https://moodle.org/
+
+    Moodle is free software: you can redistribute it and/or modify
+    it under the terms of the GNU General Public License as published by
+    the Free Software Foundation, either version 3 of the License, or
+    (at your option) any later version.
+}}
+{{!
+    @template core/login_panel
+
+    Panel izquierdo del acceso: foto real de profesionales con vestimenta
+    formal trabajando en una laptop, con un velo carmesí.
+    Si el administrador define instrucciones de acceso, se muestran arriba.
+
+    Foto: «Tres empresarios colaborando en un proyecto», Unsplash
+    (https://unsplash.com/photos/Wr94DVXsqZQ), Licencia de Unsplash.
+
+    Example context (json):
+    {
+        "leftinstructions": ""
+    }
+}}
+<div class="cee-login-panel">
+    <div class="cee-login-foto" role="img"
+         aria-label="Profesionales con vestimenta formal trabajando juntos en una laptop"></div>
+
+    {{#leftinstructions}}
+        <div class="cee-login-instrucciones">{{{leftinstructions}}}</div>
+    {{/leftinstructions}}
+</div>

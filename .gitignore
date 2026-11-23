@@ -1,0 +1,15 @@
+# Solo se versiona lo necesario para instalar y ejecutar el campus.
+/*
+!/.gitignore
+!/.gitattributes
+!/README.md
+!/instalar.bat
+!/iniciar.bat
+!/detener.bat
+!/instalar-servidor.bat
+!/scripts/
+!/tema-cee/
+!/local-cee/
+!/datos-demo/
+!/pruebas/
+pruebas/resultados-*.json

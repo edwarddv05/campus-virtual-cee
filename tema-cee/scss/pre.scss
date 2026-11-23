@@ -1,0 +1,24 @@
+// Variables del CEE. Se cargan antes de Bootstrap y del preset de Boost,
+// por eso ganan a los valores «!default» de Boost.
+
+// Identidad (DESIGN: carmesí del logotipo, grafito para texto).
+$cee-carmesi: #8c1028;
+$cee-carmesi-oscuro: #740d21;
+$cee-tinte: #fbf0f2;
+$cee-grafito: #29272c;
+$cee-gris: #686570;
+$cee-linea: #e5e5ea;
+$cee-fondo: #f6f7f9;
+
+$primary: $cee-carmesi;
+$body-color: $cee-grafito;
+$link-color: $cee-carmesi;
+$link-hover-color: $cee-carmesi-oscuro;
+
+// Tipografía del sistema: Segoe UI en Windows, sin descargar fuentes.
+$font-family-sans-serif: "Segoe UI", system-ui, -apple-system, Roboto, "Helvetica Neue", Arial, sans-serif;
+
+// Radios: controles 7 px, paneles 12 px.
+$border-radius: 7px;
+$border-radius-lg: 12px;
+$border-radius-sm: 5px;

@@ -1,0 +1,246 @@
+<?php
+// This file is part of Moodle - https://moodle.org/
+//
+// Moodle is free software: you can redistribute it and/or modify
+// it under the terms of the GNU General Public License as published by
+// the Free Software Foundation, either version 3 of the License, or
+// (at your option) any later version.
+
+namespace local_cee;
+
+use context;
+use context_course;
+use core_user;
+use grade_grade;
+use grade_item;
+
+/**
+ * Reglas del CEE que se aplican al ocurrir eventos de Moodle.
+ *
+ * @package   local_cee
+ * @copyright 2026 Grupo 3 - Campus Virtual CEE
+ * @license   http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
+ */
+class observer {
+
+    /** Un docente puede dictar como máximo dos cursos en curso a la vez (BPMN 2). */
+    const MAX_CURSOS_DOCENTE = 2;
+
+    /** Preferencia del estudiante con el resultado del curso: 'aprobado' o 'participacion'. */
+    const PREF_RESULTADO = 'local_cee_resultado_';
+
+    // ------------------------------------------------------------ BPMN 2
+
+    /**
+     * ¿El docente dicta menos de dos cursos? Si ya dicta dos, no se le asocia al curso y se
+     * envía el requerimiento de docente a la Dirección del CEE.
+     *
+     * @param \core\event\role_assigned $event
+     */
+    public static function rol_asignado(\core\event\role_assigned $event): void {
+        global $DB;
+
+        $context = context::instance_by_id($event->contextid, IGNORE_MISSING);
+        if (!$context || $context->contextlevel != CONTEXT_COURSE) {
+            return;
+        }
+        $roleid = $event->objectid;
+        if ($DB->get_field('role', 'shortname', ['id' => $roleid]) !== 'editingteacher') {
+            return;
+        }
+        $userid = $event->relateduserid;
+        if (self::cursos_en_curso($userid, $roleid) <= self::MAX_CURSOS_DOCENTE) {
+            return;
+        }
+
+        // No se asocia: se retira el rol y, si ya no tiene otro, la matrícula en el curso.
+        role_unassign($roleid, $userid, $context->id, $event->other['component'] ?? '', $event->other['itemid'] ?? 0);
+        if (!get_user_roles($context, $userid, false)) {
+            foreach (enrol_get_instances($context->instanceid, false) as $instancia) {
+                if ($DB->record_exists('user_enrolments', ['enrolid' => $instancia->id, 'userid' => $userid])) {
+                    enrol_get_plugin($instancia->enrol)->unenrol_user($instancia, $userid);
+                }
+            }
+        }
+
+        $docente = core_user::get_user($userid);
+        $curso = get_course($context->instanceid);
+        $a = (object) [
+            'docente' => fullname($docente),
+            'curso' => format_string($curso->fullname),
+            'max' => self::MAX_CURSOS_DOCENTE,
+        ];
+        self::notificar_coordinacion($context, 'requerimientodocente',
+            get_string('requerimiento_asunto', 'local_cee', $a),
+            get_string('requerimiento_cuerpo', 'local_cee', $a),
+            new \moodle_url('/user/index.php', ['id' => $curso->id])
+        );
+        \core\notification::warning(get_string('requerimiento_aviso', 'local_cee', $a));
+    }
+
+    /**
+     * Cursos en curso (sin fecha de fin o que aún no terminan) en los que el usuario tiene el rol.
+     *
+     * @param int $userid
+     * @param int $roleid
+     * @return int
+     */
+    public static function cursos_en_curso(int $userid, int $roleid): int {
+        global $DB;
+        $sql = "SELECT COUNT(DISTINCT c.id)
+                  FROM {role_assignments} ra
+                  JOIN {context} ctx ON ctx.id = ra.contextid AND ctx.contextlevel = :nivel
+                  JOIN {course} c ON c.id = ctx.instanceid
+                 WHERE ra.userid = :userid AND ra.roleid = :roleid
+                   AND (c.enddate = 0 OR c.enddate > :ahora)";
+        return $DB->count_records_sql($sql, [
+            'nivel' => CONTEXT_COURSE, 'userid' => $userid, 'roleid' => $roleid, 'ahora' => time(),
+        ]);
+    }
+
+    // ------------------------------------------------------------ BPMN 3
+
+    /**
+     * Al calificar a un estudiante: si ya tiene nota en todas las actividades del curso
+     * (última tarea), se evalúa si aprobó. Aprobado: alerta a la Dirección del CEE para el
+     * certificado de aprobación. No aprobado: queda disponible el certificado de participación.
+     *
+     * @param \core\event\user_graded $event
+     */
+    public static function estudiante_calificado(\core\event\user_graded $event): void {
+        global $CFG;
+        require_once($CFG->libdir . '/gradelib.php');
+
+        $courseid = $event->courseid;
+        $userid = $event->relateduserid;
+        $item = grade_item::fetch(['id' => $event->other['itemid'] ?? 0]);
+        // El total del curso lo recalcula este mismo método; así no se evalúa dos veces.
+        if (!$item || $item->is_course_item() || $item->is_category_item()) {
+            return;
+        }
+        $resultado = self::resultado($courseid, $userid);
+        if ($resultado === null) {
+            return;
+        }
+        $pref = self::PREF_RESULTADO . $courseid;
+        if (get_user_preferences($pref, null, $userid) === $resultado) {
+            return; // Ya se registró este resultado; no se repite la alerta.
+        }
+        set_user_preference($pref, $resultado, $userid);
+
+        if ($resultado === 'aprobado') {
+            $estudiante = core_user::get_user($userid);
+            $curso = get_course($courseid);
+            $a = (object) [
+                'estudiante' => fullname($estudiante),
+                'correo' => $estudiante->email,
+                'curso' => format_string($curso->fullname),
+                'nota' => self::nota_final($courseid, $userid),
+            ];
+            self::notificar_coordinacion(context_course::instance($courseid), 'alertaaprobacion',
+                get_string('aprobacion_asunto', 'local_cee', $a),
+                get_string('aprobacion_cuerpo', 'local_cee', $a),
+                new \moodle_url('/grade/report/grader/index.php', ['id' => $courseid])
+            );
+        }
+    }
+
+    /**
+     * Resultado del curso para un estudiante, o null si aún le falta alguna nota.
+     *
+     * @param int $courseid
+     * @param int $userid
+     * @return string|null 'aprobado' o 'participacion'
+     */
+    public static function resultado(int $courseid, int $userid): ?string {
+        global $CFG;
+        require_once($CFG->libdir . '/gradelib.php');
+
+        if (!user_has_role_assignment($userid, self::rol('student'), context_course::instance($courseid)->id)) {
+            return null;
+        }
+        foreach (grade_item::fetch_all(['courseid' => $courseid]) ?: [] as $item) {
+            if ($item->is_course_item() || $item->is_category_item() || $item->gradetype == GRADE_TYPE_NONE) {
+                continue;
+            }
+            $grade = grade_grade::fetch(['itemid' => $item->id, 'userid' => $userid]);
+            if (!$grade || is_null($grade->finalgrade)) {
+                return null; // ¿Es la última tarea del curso? No.
+            }
+        }
+        grade_regrade_final_grades_if_required(get_course($courseid));
+        $total = grade_item::fetch_course_item($courseid);
+        $grade = grade_grade::fetch(['itemid' => $total->id, 'userid' => $userid]);
+        if (!$grade || is_null($grade->finalgrade)) {
+            return null;
+        }
+        return $grade->is_passed($total) ? 'aprobado' : 'participacion';
+    }
+
+    /**
+     * Nota final del curso, como se muestra en el libro de calificaciones.
+     *
+     * @param int $courseid
+     * @param int $userid
+     * @return string
+     */
+    public static function nota_final(int $courseid, int $userid): string {
+        $total = grade_item::fetch_course_item($courseid);
+        $grade = grade_grade::fetch(['itemid' => $total->id, 'userid' => $userid]);
+        return grade_format_gradevalue($grade->finalgrade ?? null, $total);
+    }
+
+    // ------------------------------------------------------------ comunes
+
+    /**
+     * Envía una notificación de Moodle a la coordinación académica del curso: quienes tienen
+     * el rol Gestor en el curso, su categoría o el sitio. Si no hay ninguno, a los administradores.
+     *
+     * @param context $context contexto del curso
+     * @param string $tipo proveedor de mensajes (db/messages.php)
+     * @param string $asunto
+     * @param string $cuerpo
+     * @param \moodle_url $url
+     * @return int cuántas notificaciones se enviaron
+     */
+    public static function notificar_coordinacion(context $context, string $tipo, string $asunto,
+            string $cuerpo, \moodle_url $url): int {
+        // La coordinadora es Gestor en la categoría y no está matriculada en el curso ($all = true).
+        $destinatarios = get_role_users(self::rol('manager'), $context, true, 'u.*', null, true);
+        if (!$destinatarios) {
+            $destinatarios = get_admins();
+        }
+        $enviadas = 0;
+        foreach ($destinatarios as $usuario) {
+            $mensaje = new \core\message\message();
+            $mensaje->component = 'local_cee';
+            $mensaje->name = $tipo;
+            $mensaje->userfrom = core_user::get_noreply_user();
+            $mensaje->userto = $usuario;
+            $mensaje->subject = $asunto;
+            $mensaje->fullmessage = $cuerpo;
+            $mensaje->fullmessageformat = FORMAT_PLAIN;
+            $mensaje->fullmessagehtml = '';
+            $mensaje->smallmessage = $asunto;
+            $mensaje->notification = 1;
+            $mensaje->contexturl = $url->out(false);
+            $mensaje->contexturlname = $asunto;
+            $mensaje->courseid = $context->instanceid;
+            if (message_send($mensaje)) {
+                $enviadas++;
+            }
+        }
+        return $enviadas;
+    }
+
+    /**
+     * Id de un rol por su nombre corto.
+     *
+     * @param string $shortname
+     * @return int
+     */
+    private static function rol(string $shortname): int {
+        global $DB;
+        return (int) $DB->get_field('role', 'id', ['shortname' => $shortname]);
+    }
+}

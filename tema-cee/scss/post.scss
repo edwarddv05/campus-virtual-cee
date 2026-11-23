@@ -1,0 +1,319 @@
+// Reglas del CEE. Se cargan después del preset de Boost.
+
+// ---------------------------------------------------------------------------
+// Acceso. El panel izquierdo es una ilustración del campus virtual sobre el
+// isotipo del CEE ampliado, sin texto.
+// ---------------------------------------------------------------------------
+$cee-serif: "Sitka Banner", "Sitka Heading", Georgia, "Times New Roman", serif;
+
+.login-layout-left {
+    position: sticky;
+    overflow: hidden;
+    padding: 0;
+    background: $cee-carmesi;
+    color: #fff;
+}
+
+// Boost añade su foto de fondo y el crédito «Imagen generada por IA» desde el
+// SCSS extra de los temas padre; este selector es más específico que el suyo.
+html body.pagelayout-login #page .login-layout-left {
+    background-image: none;
+    &::after {
+        content: none;
+    }
+}
+
+.cee-login-panel {
+    position: absolute;
+    inset: 0;
+}
+
+// Foto real: profesionales del CEE trabajando en el campus (Unsplash, licencia libre).
+.cee-login-foto {
+    position: absolute;
+    inset: 0;
+    background: $cee-carmesi url([[pix:theme|login-foto]]) 38% 50% / cover no-repeat;
+    // Velo carmesí abajo para que la foto se integre con la identidad del CEE.
+    &::after {
+        content: "";
+        position: absolute;
+        inset: 0;
+        background:
+            linear-gradient(180deg, rgba($cee-carmesi, 0) 45%, rgba($cee-carmesi, .85) 100%),
+            linear-gradient(0deg, rgba(0, 0, 0, .12), rgba(0, 0, 0, .12));
+    }
+}
+
+.cee-login-instrucciones {
+    position: absolute;
+    top: 2rem;
+    right: 2rem;
+    left: 2rem;
+    font-size: .9375rem;
+    color: rgba(255, 255, 255, .9);
+    a {
+        color: inherit;
+        text-decoration: underline;
+    }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+    .cee-login-foto {
+        animation: cee-acerca 1.2s cubic-bezier(.2, .7, .2, 1) both;
+    }
+}
+
+@keyframes cee-acerca {
+    from {
+        transform: scale(1.04);
+        opacity: 0;
+    }
+}
+
+// Formulario: alineado a la izquierda, como un documento institucional.
+.pagelayout-login {
+    #page {
+        background: #fff;
+    }
+
+    .loginform {
+        #loginlogo {
+            justify-content: flex-start !important;
+            margin-bottom: 3rem !important;
+            align-items: center;
+            img {
+                max-height: 88px;
+                width: auto;
+            }
+            // Escudo de la UNI en el extremo derecho, alineado con el formulario.
+            &::after {
+                content: "";
+                flex: none;
+                width: 70px;
+                height: 88px;
+                margin-left: auto;
+                background: url([[pix:theme|logo-uni]]) right center / contain no-repeat;
+            }
+        }
+        h1 {
+            margin-bottom: .5rem;
+            font-family: $cee-serif;
+            font-size: 2.25rem;
+            font-weight: 400;
+            color: $cee-grafito;
+        }
+        h1 + .text-muted {
+            margin-bottom: 2rem !important;
+            color: $cee-gris !important;
+        }
+        .form-label {
+            font-weight: 600;
+            color: $cee-grafito;
+        }
+        .form-control {
+            min-height: 3rem;
+        }
+        #loginbtn {
+            min-height: 3rem;
+            font-weight: 600;
+            letter-spacing: .01em;
+        }
+    }
+
+    // En pantallas pequeñas no hay panel: una franja carmesí conserva la identidad.
+    @include media-breakpoint-down(lg) {
+        // Con ID: Boost quita los bordes de #region-main en el acceso.
+        #page #region-main.login-layout-right {
+            border-top: 6px solid $cee-carmesi;
+        }
+    }
+
+    // Celular: más aire a los lados y entre bloques; el logo y el escudo
+    // se reducen para caber en una sola fila sin desbordar la pantalla.
+    @include media-breakpoint-down(sm) {
+        #page #region-main.login-layout-right {
+            padding: 2rem 1.5rem 2.5rem;
+        }
+        .login-container {
+            padding: 0;
+        }
+        .loginform {
+            #loginlogo {
+                gap: 1rem;
+                margin-bottom: 2.5rem !important;
+                img {
+                    flex: 0 1 auto;
+                    min-width: 0;
+                    max-width: calc(100% - 4rem);
+                    max-height: 60px;
+                    height: auto;
+                }
+                &::after {
+                    width: 48px;
+                    height: 60px;
+                }
+            }
+            h1 {
+                font-size: 2rem;
+            }
+            h1 + .text-muted {
+                margin-bottom: 1.75rem !important;
+                line-height: 1.5;
+            }
+            .login-form-username,
+            .login-form-password {
+                margin-bottom: 1.25rem !important;
+            }
+            .login-form > .text-end {
+                margin-bottom: 1.5rem !important;
+            }
+            .form-label {
+                margin-bottom: .5rem;
+            }
+        }
+        .footer-content-popover .footer-section {
+            padding-right: 1.5rem !important;
+            padding-left: 1.5rem !important;
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Barra superior: blanca, con una línea carmesí de identidad.
+// ---------------------------------------------------------------------------
+.navbar.fixed-top {
+    border-top: 3px solid $cee-carmesi;
+    border-bottom: 1px solid $cee-linea;
+    box-shadow: none;
+    .navbar-brand {
+        gap: .625rem;
+        .logo {
+            max-height: 30px;
+        }
+        // Nombre del campus junto al isotipo.
+        &::after {
+            content: "Campus virtual";
+            padding-left: .625rem;
+            border-left: 1px solid $cee-linea;
+            font-size: .9375rem;
+            font-weight: 700;
+            line-height: 1.2;
+            color: $cee-carmesi;
+            white-space: nowrap;
+        }
+    }
+    // En el celular Boost oculta el logotipo (d-none d-md-flex): se deja el
+    // isotipo junto al menú, sin el nombre, que no cabe con los íconos.
+    @include media-breakpoint-down(md) {
+        .navbar-brand {
+            display: flex !important;
+            margin-right: auto !important;
+            &::after {
+                content: none;
+            }
+        }
+    }
+}
+
+.primary-navigation .navigation .nav-link {
+    color: $cee-grafito;
+    font-weight: 500;
+    &.active {
+        color: $cee-carmesi;
+        border-bottom-color: $cee-carmesi;
+    }
+    &:hover {
+        color: $cee-carmesi;
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Superficies: fondo gris claro y paneles blancos.
+// ---------------------------------------------------------------------------
+#page.drawers {
+    background: $cee-fondo;
+}
+
+#page-header .page-header-headings h1,
+.page-context-header .page-header-headings h1 {
+    font-weight: 700;
+    color: $cee-grafito;
+}
+
+.secondary-navigation .navigation .nav-tabs .nav-link {
+    color: $cee-gris;
+    font-weight: 500;
+    &.active,
+    &:hover {
+        color: $cee-carmesi;
+        border-bottom-color: $cee-carmesi;
+    }
+}
+
+.block.card,
+.dashboard-card,
+.course-section,
+#region-main > .card {
+    border-color: $cee-linea;
+}
+
+// Semana actual destacada con el color institucional.
+.course-section.current {
+    border-left: 3px solid $cee-carmesi;
+}
+
+.badge.bg-primary,
+.badge-primary {
+    background-color: $cee-carmesi !important;
+}
+
+// ---------------------------------------------------------------------------
+// Celular.
+// ---------------------------------------------------------------------------
+
+// Calificaciones del estudiante: en pantallas angostas solo quedan la
+// actividad, la nota y la retroalimentación.
+@include media-breakpoint-down(sm) {
+    .path-grade-report-user table.user-grade {
+        .column-weight,
+        .column-range,
+        .column-percentage,
+        .column-contributiontocoursetotal {
+            display: none;
+        }
+    }
+}
+
+// Mensajes: Moodle reparte la página en dos columnas fijas (4 y 8) incluso en
+// el celular. Debajo de md se apilan: primero la lista y luego la conversación,
+// con altura propia para que se lea; la página se desplaza entre ambas.
+@include media-breakpoint-down(md) {
+    .message-app.main {
+        height: auto !important;
+    }
+    .message-app.main > .container-fluid > .row {
+        flex-direction: column;
+        > .col-4,
+        > .col-8 {
+            flex: 0 0 auto;
+            width: 100%;
+        }
+        // Solo ocupa espacio cuando hay una conversación, contactos o ajustes abiertos.
+        > .col-8 {
+            height: 75vh;
+            &:not(:has([data-region="header-container"] [data-region^="view-"]:not(.hidden))) {
+                display: none !important;
+            }
+        }
+        > .conversationcontainer > .border-end {
+            border-right: 0 !important;
+            border-bottom: 1px solid $cee-linea;
+        }
+    }
+}
+
+// El campus usa un solo tema en todos los dispositivos, así que el enlace
+// «Cambiar al tema estándar» del pie no hace nada útil.
+#theme_switch_link {
+    display: none;
+}
