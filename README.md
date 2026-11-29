@@ -124,6 +124,66 @@ Con certificado (HTTPS):
 
 Sin `-Certificado` funciona solo por HTTP, para pruebas en la red local. Si no hay certificado institucional, [win-acme](https://www.win-acme.com/) obtiene uno gratis de Let's Encrypt (el dominio debe apuntar a la PC y el puerto 80 debe estar abierto desde internet). No carga los datos de ejemplo, salvo con `-ConDatosDemo`. La contraseña del usuario `admin` y las de la base de datos quedan en `C:\CEE-Campus\credenciales.txt`, que solo pueden leer los administradores.
 
+### Con el tutor IA en la misma PC
+
+El tutor del Grupo 5 ([G1B0Y/tutor-virtual-cee](https://github.com/G1B0Y/tutor-virtual-cee)) corre en Docker en la misma PC y usa ~3–3,5 GB. Para dejarle memoria, se baja la de Moodle con dos parámetros:
+
+```powershell
+.\scripts\servidor\instalar-servidor.ps1 -Dominio campus.cee.uni.edu.pe -Certificado C:\certs\campus.pem -ClavePrivada C:\certs\campus.key -MemoriaPgMb 512 -ProcesosPhp 8
+```
+
+| Parámetro | Sin indicarlo (8 GB) | Con el tutor |
+| --- | --- | --- |
+| `-MemoriaPgMb`: `shared_buffers` de PostgreSQL | 2048 MB (1/4 de la RAM, máx. 2 GB) | 512 MB |
+| `effective_cache_size` (sale del anterior: 4 veces, hasta la mitad de la RAM) | 4096 MB (la mitad de la RAM) | 2048 MB |
+| `-ProcesosPhp`: `FcgidMaxProcesses` de Apache | 16 (2 por GB, entre 8 y 32) | 8 |
+
+Se aplican en cada ejecución, también sobre una instalación existente: PostgreSQL se reinicia solo si cambia `shared_buffers`. Sin los parámetros vuelve al cálculo automático. La prueba de estrés del 10/11 corrió con 8 procesos, pero sin el tutor encendido: con los dos a la vez hay que volver a medir en la PC del CEE, porque Ollama compite por la CPU.
+
+Para publicar el tutor en `/tutor/`, copia su `infra/cee/apache-tutor.conf` a `C:\CEE-Campus\apps\Apache24\conf\extra\tutor-cee.conf` y reinicia `cee-apache`. El `httpd.conf` generado ya lo incluye con `IncludeOptional` (si el archivo no está, Apache arranca igual) y, en `/tutor/`:
+
+- quita la cookie de sesión de Moodle antes de pasar la solicitud al tutor;
+- solo deja pasar `/tutor/api/` y `/tutor/widget/tutor-cee.js` (su página de piloto no se publica);
+- responde con `Content-Security-Policy: sandbox`, para que ninguna página suya corra con el origen del campus;
+- con HTTPS, va dentro del `VirtualHost` 443, así que no responde por HTTP sin cifrar.
+
+El chat del tutor lo agrega `local_cee` en todas las páginas de quien inició sesión (`/tutor/widget/tutor-cee.js` y `/tutor/api`, configurables en *Plugins locales > Reglas del CEE*). No hay que pegar nada en *HTML adicional*. Ese código corre en todas las páginas, también en las de administración: instala solo una versión revisada del tutor.
+
+#### Materiales de los cursos para el tutor
+
+El campus es la **única** fuente: el docente sube sus PDF al curso y el tutor los lee de aquí. Nadie carga nada a mano en el tutor; si alguien lo hace (carpetas de `corpus/`, FAQs del CSV), el tutor lo quita en su siguiente revisión. El tutor no guarda copias de los archivos: los baja a un temporal, extrae el texto y los vectores con los que busca, y borra el temporal.
+
+- **La clave se configura sola.** `instalar-servidor.ps1` genera la clave del tutor, la guarda en `credenciales.txt`, la pone en el campus y escribe los valores para el tutor (`CAMPUS_URL`, `CAMPUS_HOST`, `CAMPUS_CLAVE`) en `C:\CEE-Campus	utor-campus.env`. Con `-RutaTutor <carpeta del tutor>` los escribe directamente en su `.env`. Después se aplican en el tutor con `docker compose up -d api`.
+- **Material general** (reglamento, guías del CEE): se sube como **Archivo** o **Carpeta** a la portada del sitio. El tutor se lo muestra a todos, sin importar sus cursos.
+- El tutor revisa la lista cada `CAMPUS_CADA_MINUTOS` (5 por defecto). Si nada cambió, el campus responde 304 y el tutor no hace nada más.
+- *Plugins locales > Materiales del tutor IA* muestra qué lee el tutor y qué no, con el motivo.
+- En local (`iniciar.bat`), el tutor usa `CAMPUS_URL=http://host.docker.internal:8080` y `CAMPUS_HOST=localhost:8080`. La clave se pone a mano una vez, en *Reglas del CEE* y en el `.env` del tutor, y el chat apunta a `http://localhost:8090/widget/tutor-cee.js` y `http://localhost:8090/api`.
+
+Qué lee: los PDF de las actividades **Archivo** y **Carpeta** que un estudiante matriculado ve hoy. Por eso el curso, la sección y la actividad tienen que estar visibles, sin restricciones de acceso (fecha, grupo o avance), y la actividad no puede estar en proceso de borrado. De una actividad Archivo se lee solo el archivo principal. El tutor solo entiende PDF con texto: un Word, un PowerPoint o un PDF escaneado no le sirven (el escaneado queda anotado con su error).
+
+| En el campus | En el tutor (próxima revisión) |
+| --- | --- |
+| Curso nuevo con materiales, o PDF nuevo en un curso | Se descarga y se carga |
+| PDF reemplazado | Versión nueva; la anterior y sus fragmentos se borran |
+| Curso o actividad renombrados | Cambia el título con el que cita la fuente, sin volver a procesar el PDF |
+| Actividad o sección ocultas, con restricción, borradas; archivo quitado de una carpeta; curso oculto o borrado | Se borra el documento con sus fragmentos |
+| Lo oculto vuelve a mostrarse | Se carga de nuevo |
+| Campus apagado o descarga a medias | No se borra nada; se reintenta en la siguiente revisión |
+
+La clave solo sirve para la lista y para bajar los PDF que están en ella: no da acceso a entregas, archivos ocultos ni datos de usuarios. Las direcciones son `/local/cee/tutor/materiales.php` y `/local/cee/tutor/archivo.php?id=…`, con la cabecera `X-Clave-Tutor`.
+
+La lectura es global: cada PDF se baja y se procesa una sola vez, no una vez por alumno matriculado.
+
+#### Cada usuario pregunta solo por sus cursos
+
+El tutor responde a cada usuario solo con el material de sus cursos, más el material general de la portada. El `<script>` que agrega `local_cee` ya lleva `data-token`: el widget pide en `/local/cee/tutor/token.php`, con la sesión de Moodle, un token firmado con la clave del tutor (HMAC-SHA256) y lo manda en cada pregunta. El token vence en una hora; si venció, el widget pide otro. Lleva solo:
+
+- un id opaco del usuario, sin nombre ni correo; el tutor lo usa para el límite de preguntas por minuto;
+- los ids de sus cursos. Para estudiantes y docentes son sus matrículas activas; la coordinación también recibe los cursos que su rol le deja ver. Administración y gestión del sitio reciben `*`, es decir, todos los cursos;
+- el vencimiento.
+
+Si alguien cambia los cursos del token en el navegador, la firma deja de coincidir y el tutor lo rechaza. Sin sesión (por ejemplo, en la página de acceso), el tutor responde solo con el material general.
+
 Requisitos de la PC:
 
 - Windows 11 Pro actualizado o Windows Server, de 64 bits. Windows 10 ya no recibe parches de seguridad.

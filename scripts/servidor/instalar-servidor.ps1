@@ -8,6 +8,8 @@
 # Ejemplos:
 #   .\instalar-servidor.ps1 -Dominio campus.cee.uni.edu.pe -Certificado C:\certs\campus.pem -ClavePrivada C:\certs\campus.key
 #   .\instalar-servidor.ps1 -Dominio 192.168.1.50            (solo HTTP, para pruebas en la red local)
+#   .\instalar-servidor.ps1 -Dominio ... -MemoriaPgMb 512 -ProcesosPhp 8   (PC compartida con el tutor IA)
+#   .\instalar-servidor.ps1 -Dominio ... -RutaTutor C:\CEE-Campus\tutor   (escribe la clave del tutor en su .env)
 param(
     [Parameter(Mandatory)] [string]$Dominio,
     [string]$Base = 'C:\CEE-Campus',
@@ -15,7 +17,11 @@ param(
     [string]$ClavePrivada,         # PEM sin contraseña
     [string]$CorreoAdmin = 'admin@cee.local',
     [string]$DestinoRespaldo,      # Otro disco o carpeta de red para copiar cada respaldo
-    [switch]$ConDatosDemo          # Carga las cuentas y cursos ficticios del MVP
+    [switch]$ConDatosDemo,         # Carga las cuentas y cursos ficticios del MVP
+    # Sin estos dos, se calculan según la RAM (la PC solo para Moodle).
+    [ValidateRange(128, 8192)] [int]$MemoriaPgMb,   # shared_buffers de PostgreSQL, en MB
+    [ValidateRange(2, 64)] [int]$ProcesosPhp,       # Máximo de procesos php-cgi a la vez
+    [string]$RutaTutor             # Carpeta del tutor IA (Grupo 5): se le escriben los CAMPUS_* en su .env
 )
 . "$PSScriptRoot\..\comun.ps1"
 
@@ -154,6 +160,12 @@ if (Test-Path $CredFile) {
         "postgres=$($cred.postgres)", "moodle_bd=$($cred.moodle_bd)", "admin=$($cred.admin)")
     & icacls $CredFile /inheritance:r /grant:r "${SidAdmins}:F" "${SidSystem}:F" /Q | Out-Null
 }
+# Clave con la que el tutor IA lee los materiales y verifica el token de cada usuario (se agrega también a
+# instalaciones anteriores, que no la tenían).
+if (-not $cred.tutor) {
+    $cred.tutor = "$(ClaveAleatoria)$(ClaveAleatoria)"
+    Add-Content -Path $CredFile -Encoding ascii -Value "tutor=$($cred.tutor)"
+}
 
 Paso 'Instalando PostgreSQL 18 como servicio'
 $env:PGPASSWORD = $cred.postgres
@@ -164,16 +176,13 @@ if (-not (Test-Path $SPgData)) {
     $codigo = $LASTEXITCODE
     Remove-Item $pwFile
     if ($codigo -ne 0) { throw 'initdb falló' }
-    # Memoria según la PC: 1/4 de la RAM para PostgreSQL, como máximo 2 GB.
-    $ramMb = [int]((Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory / 1MB)
-    $buffers = [Math]::Min(2048, [int]($ramMb / 4))
     Add-Content -Path (Join-Path $SPgData 'postgresql.conf') -Encoding ascii -Value @"
 
 # Campus CEE (scripts\servidor\instalar-servidor.ps1)
+# shared_buffers y effective_cache_size los fija el instalador con ALTER SYSTEM
+# (postgresql.auto.conf), que tiene prioridad sobre este archivo.
 listen_addresses = 'localhost'
 port = $SPgPort
-shared_buffers = ${buffers}MB
-effective_cache_size = $([int]($ramMb / 2))MB
 work_mem = 16MB
 maintenance_work_mem = 256MB
 logging_collector = on
@@ -198,6 +207,21 @@ if ($existe -ne '1') {
         -c "CREATE DATABASE moodle OWNER moodle ENCODING 'UTF8' TEMPLATE template0;"
     if ($LASTEXITCODE -ne 0) { throw 'No se pudo crear la base de datos' }
 }
+# Memoria: con -MemoriaPgMb, lo indicado; si no, 1/4 de la RAM, como máximo 2 GB.
+# Se aplica en cada ejecución, así que también cambia una instalación existente.
+$ramMb = [int]((Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory / 1MB)
+$buffers = if ($MemoriaPgMb) { $MemoriaPgMb } else { [Math]::Min(2048, [int]($ramMb / 4)) }
+# effective_cache_size no reserva memoria: es la caché que el planificador espera.
+$cache = if ($MemoriaPgMb) { [Math]::Min([int]($ramMb / 2), $buffers * 4) } else { [int]($ramMb / 2) }
+$actualMb = & $psql -h 127.0.0.1 -p $SPgPort -U postgres -tAc "SELECT setting::bigint * 8 / 1024 FROM pg_settings WHERE name = 'shared_buffers'"
+& $psql -h 127.0.0.1 -p $SPgPort -U postgres -q `
+    -c "ALTER SYSTEM SET shared_buffers = '${buffers}MB';" `
+    -c "ALTER SYSTEM SET effective_cache_size = '${cache}MB';" `
+    -c "SELECT pg_reload_conf();" | Out-Null
+if ($LASTEXITCODE -ne 0) { throw 'No se pudo ajustar la memoria de PostgreSQL' }
+Write-Host "PostgreSQL: shared_buffers $buffers MB, effective_cache_size $cache MB"
+# shared_buffers solo cambia al reiniciar el servicio.
+if ([int]$actualMb -ne $buffers) { Restart-Service $SrvPg }
 Remove-Item Env:PGPASSWORD
 
 Paso 'Copiando el tema institucional (theme_cee)'
@@ -243,10 +267,40 @@ if ($ConDatosDemo) {
 }
 SMoodle @((Join-Path $SMoodle 'admin\cli\build_theme_css.php'), '--themes=cee')
 
+# Tutor IA: misma clave en el campus y en el .env del tutor. El chat lo agrega local_cee en cada página
+# (/tutor/widget/tutor-cee.js y /tutor/api por defecto); no hay que pegar nada en "HTML adicional".
+SMoodle @((Join-Path $SMoodle 'admin\cli\cfg.php'), '--component=local_cee', '--name=tutorclave', "--set=$($cred.tutor)")
+$esquema = if ($Https) { 'https' } else { 'http' }
+$envTutor = [ordered]@{
+    CAMPUS_URL   = "${esquema}://host.docker.internal"   # el Apache de esta PC visto desde el contenedor
+    CAMPUS_HOST  = $Dominio                              # Moodle exige el host de su wwwroot (y el certificado lo valida)
+    CAMPUS_CLAVE = $cred.tutor
+}
+$envCampus = Join-Path $Base 'tutor-campus.env'
+Set-Content -Path $envCampus -Encoding ascii -Value ($envTutor.GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value)" })
+& icacls $envCampus /inheritance:r /grant:r "${SidAdmins}:F" "${SidSystem}:F" /Q | Out-Null
+if ($RutaTutor) {
+    $envArchivo = Join-Path $RutaTutor '.env'
+    if (-not (Test-Path $envArchivo)) { throw "No existe $envArchivo (copia antes .env.example del tutor como .env)." }
+    $lineas = @(Get-Content $envArchivo | Where-Object { $_ -notmatch '^\s*CAMPUS_(URL|HOST|CLAVE)\s*=' })
+    $lineas += $envTutor.GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value)" }
+    Set-Content -Path $envArchivo -Encoding utf8 -Value $lineas
+    Write-Host "Clave del tutor escrita en $envArchivo. Aplícala con: docker compose up -d api (en la carpeta del tutor)."
+} else {
+    Write-Host "Valores para el .env del tutor en $envCampus (o vuelve a ejecutar con -RutaTutor)."
+}
+
 Paso 'Configurando Apache'
 $ramGb = [Math]::Max(1, [int]((Get-CimInstance Win32_ComputerSystem).TotalPhysicalMemory / 1GB))
-# Cada proceso de PHP usa entre 50 y 100 MB: 2 por GB de RAM, entre 8 y 32.
-$procesos = [Math]::Min(32, [Math]::Max(8, $ramGb * 2))
+# Cada proceso de PHP usa entre 50 y 100 MB: con -ProcesosPhp, lo indicado; si no,
+# 2 por GB de RAM, entre 8 y 32.
+$procesos = if ($ProcesosPhp) { $ProcesosPhp } else { [Math]::Min(32, [Math]::Max(8, $ramGb * 2)) }
+Write-Host "Apache: hasta $procesos procesos de PHP"
+# Tutor IA del Grupo 5 (opcional): si existe conf\extra\tutor-cee.conf (su archivo
+# infra\cee\apache-tutor.conf), /tutor/ pasa a su servicio en 127.0.0.1:8090. Si no
+# existe, Apache arranca igual. Con HTTPS va dentro del VirtualHost 443 para que
+# /tutor/ no responda por HTTP sin cifrar.
+$incluirTutor = 'IncludeOptional conf/extra/tutor-cee.conf'
 $a = $SApache -replace '\\', '/'; $pub = $SPublic -replace '\\', '/'; $ph = $SPhp -replace '\\', '/'
 $lg = $SLogs -replace '\\', '/'; $tp = $STemp -replace '\\', '/'
 $sistema = $env:SystemRoot -replace '\\', '/'
@@ -269,6 +323,8 @@ LoadModule mime_module modules/mod_mime.so
 LoadModule reqtimeout_module modules/mod_reqtimeout.so
 LoadModule setenvif_module modules/mod_setenvif.so
 LoadModule fcgid_module modules/mod_fcgid.so
+LoadModule proxy_module modules/mod_proxy.so
+LoadModule proxy_http_module modules/mod_proxy_http.so
 $(if ($Https) { "LoadModule ssl_module modules/mod_ssl.so`r`nLoadModule socache_shmcb_module modules/mod_socache_shmcb.so" })
 
 ServerName $Dominio
@@ -322,6 +378,18 @@ DocumentRoot "$pub"
 <FilesMatch "^\.">
     Require all denied
 </FilesMatch>
+
+# /tutor/ comparte el dominio con Moodle. Su servicio no recibe la cookie de sesión
+# de Moodle, solo se publican el widget y la API, y si respondiera una página HTML
+# esta no correría con el origen del campus (sandbox).
+<Location "/tutor/">
+    RequestHeader unset Cookie
+    Header always set Content-Security-Policy "sandbox"
+</Location>
+<LocationMatch "^/tutor/(?!api/|widget/tutor-cee\.js$)">
+    Require all denied
+</LocationMatch>
+$(if (-not $Https) { $incluirTutor })
 "@
 if ($Https) {
     $crt = $Certificado -replace '\\', '/'; $key = $ClavePrivada -replace '\\', '/'
@@ -342,6 +410,7 @@ SSLSessionCache "shmcb:$lg/ssl_cache(512000)"
     SSLCertificateFile "$crt"
     SSLCertificateKeyFile "$key"
     Header always set Strict-Transport-Security "max-age=31536000"
+    $incluirTutor
 </VirtualHost>
 "@
 }

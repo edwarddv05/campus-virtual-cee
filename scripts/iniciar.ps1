@@ -19,7 +19,9 @@ if (Test-Path $pids) {
 }
 
 Paso "Iniciando el servidor web en $WwwRoot"
-$web = Start-Process -FilePath $Php -ArgumentList "-S localhost:$WebPort -t `"$Public`"" `
+# 127.0.0.1 y no "localhost": con "localhost" PHP escucha solo en ::1 y el tutor IA (Docker) no llega al campus.
+# El navegador sigue entrando por http://localhost:8080.
+$web = Start-Process -FilePath $Php -ArgumentList "-S 127.0.0.1:$WebPort -t `"$Public`"" `
     -WorkingDirectory $Public -WindowStyle Hidden -PassThru
 
 # Tarea programada de Moodle (en producción: cron cada minuto).
