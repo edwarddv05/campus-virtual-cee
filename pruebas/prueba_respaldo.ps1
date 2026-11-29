@@ -60,7 +60,8 @@ Caso 'B2' 'Restauración del volcado en una base nueva: mismas filas en 14 tabla
 
 # B3. Copia de moodledata ------------------------------------------------------------
 $copia = Join-Path $respaldos 'moodledata'
-& robocopy $DataRoot $copia /E /XD cache localcache sessions temp trashdir lock /R:2 /W:5 /NFL /NDL /NP /NJH /NJS | Out-Null
+# /MIR y no /E: la copia de una prueba anterior conserva archivos que ya se borraron del campus.
+& robocopy $DataRoot $copia /MIR /XD cache localcache sessions temp trashdir lock /R:2 /W:5 /NFL /NDL /NP /NJH /NJS | Out-Null
 $roboOk = $LASTEXITCODE -lt 8
 $orig = (Get-ChildItem (Join-Path $DataRoot 'filedir') -Recurse -File).Count
 $cop  = (Get-ChildItem (Join-Path $copia 'filedir') -Recurse -File).Count
@@ -70,10 +71,13 @@ Caso 'B3' 'Copia de los archivos subidos (moodledata) con robocopy' 'Mismos arch
 $cli = Join-Path $MoodleDir 'admin\cli'
 $destino = Join-Path $respaldos "curso-$fecha"
 New-Item -ItemType Directory -Force $destino | Out-Null
-$id = & $Php -r "define('CLI_SCRIPT',1); require '$($MoodleDir -replace '\\','/')/config.php'; echo `$DB->get_field('course','id',['shortname'=>'GP-2026-II']);"
+# Curso de ejemplo: SI707U-AAAA-MM (el año y el mes dependen del día de instalación).
+$idCorto = & $psql -h 127.0.0.1 -p $PgPort -U postgres -d moodle -At -F '|' -c `
+    "SELECT id, shortname FROM mdl_course WHERE shortname ~ '^SI707U-[0-9]{4}-[0-9]{2}$' ORDER BY startdate DESC LIMIT 1"
+$id, $corto = "$idCorto" -split '\|', 2
 & $Php (Join-Path $cli 'backup.php') --courseid=$id --destination=$destino | Out-Null
 $mbz = Get-ChildItem $destino -Filter '*.mbz' | Select-Object -First 1
-Caso 'B4' 'Copia de seguridad del curso GP-2026-II desde Moodle (.mbz)' 'Archivo .mbz creado' `
+Caso 'B4' "Copia de seguridad del curso $corto desde Moodle (.mbz)" 'Archivo .mbz creado' `
     $(if ($mbz) { "{0} ({1:N1} MB)" -f $mbz.Name, ($mbz.Length / 1MB) } else { 'Sin archivo' }) ([bool]$mbz)
 
 if ($mbz) {
@@ -82,8 +86,8 @@ if ($mbz) {
 define('CLI_SCRIPT', 1);
 require getenv('CEE_MOODLE_CONFIG');
 require_once($CFG->dirroot . '/course/lib.php');
-$orig = $DB->get_record('course', ['shortname' => 'GP-2026-II']);
-// Moodle restaura con el código «GP-2026-II_N» y el nombre «… copia N».
+$orig = $DB->get_record('course', ['shortname' => getenv('CEE_CURSO_RESPALDO')]);
+// Moodle restaura con el nombre corto «SI707U-AAAA-MM_N» y el nombre «… copia N».
 $nuevo = $DB->get_record_sql("SELECT * FROM {course} WHERE shortname LIKE ? ORDER BY id DESC", [$orig->shortname . '\_%'], IGNORE_MULTIPLE);
 if (!$nuevo) { echo "0|Sin curso restaurado"; exit; }
 $cuenta = fn($c, $t) => $DB->count_records($t, ['course' => $c->id]);
@@ -97,6 +101,7 @@ fix_course_sortorder();
     $tmp = Join-Path $env:TEMP 'cee_verificar_restauracion.php'
     [IO.File]::WriteAllText($tmp, $verificar)
     $env:CEE_MOODLE_CONFIG = Join-Path $MoodleDir 'config.php'
+    $env:CEE_CURSO_RESPALDO = $corto
     $cat = & $Php -r "define('CLI_SCRIPT',1); require '$($MoodleDir -replace '\\','/')/config.php'; echo core_course_category::get_default()->id;"
     & $Php (Join-Path $cli 'restore_backup.php') --file="$($mbz.FullName)" --categoryid=$cat | Out-Null
     $ok, $detalle = (& $Php $tmp) -split '\|', 2

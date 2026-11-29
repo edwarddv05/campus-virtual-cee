@@ -118,7 +118,7 @@ class observer {
         if (!$item || $item->is_course_item() || $item->is_category_item()) {
             return;
         }
-        $resultado = self::resultado($courseid, $userid);
+        $resultado = self::resultado($courseid, $userid, $item);
         if ($resultado === null) {
             return;
         }
@@ -150,9 +150,10 @@ class observer {
      *
      * @param int $courseid
      * @param int $userid
+     * @param grade_item|null $actualizado ítem recién calificado, si se llama desde el evento user_graded
      * @return string|null 'aprobado' o 'participacion'
      */
-    public static function resultado(int $courseid, int $userid): ?string {
+    public static function resultado(int $courseid, int $userid, ?grade_item $actualizado = null): ?string {
         global $CFG;
         require_once($CFG->libdir . '/gradelib.php');
 
@@ -168,7 +169,12 @@ class observer {
                 return null; // ¿Es la última tarea del curso? No.
             }
         }
-        grade_regrade_final_grades_if_required(get_course($courseid));
+        // El evento user_graded llega antes de que Moodle recalcule el total del curso: sin esto se
+        // leería el total anterior (o ninguno, si es la primera vez). Se recalcula solo este estudiante
+        // y, si Moodle no puede hacerlo rápido, el curso completo.
+        if (!$actualizado || grade_regrade_final_grades($courseid, $userid, $actualizado) !== true) {
+            grade_regrade_final_grades_if_required(get_course($courseid));
+        }
         $total = grade_item::fetch_course_item($courseid);
         $grade = grade_grade::fetch(['itemid' => $total->id, 'userid' => $userid]);
         if (!$grade || is_null($grade->finalgrade)) {
@@ -253,6 +259,26 @@ class observer {
         }
         set_user_preference('auth_forcepasswordchange', 1, $usuario->id);
         return true;
+    }
+
+    // ------------------------------------------------------------ asistencia
+
+    /**
+     * Curso copiado desde la plantilla: las sesiones de asistencia llegan con las fechas del
+     * curso nuevo pero conservan la marca «cerrada» de la plantilla, y así la tarea de
+     * mod_attendance no pondría falta a quien no registró su asistencia. Se reabren las
+     * sesiones que aún no tienen registros.
+     *
+     * @param \core\event\course_restored $event
+     */
+    public static function curso_restaurado(\core\event\course_restored $event): void {
+        global $DB;
+        $DB->execute("UPDATE {attendance_sessions}
+                         SET automarkcompleted = 0, lasttaken = NULL, lasttakenby = 0
+                       WHERE automark > 0
+                         AND attendanceid IN (SELECT id FROM {attendance} WHERE course = ?)
+                         AND NOT EXISTS (SELECT 1 FROM {attendance_log} l WHERE l.sessionid = {attendance_sessions}.id)",
+            [$event->objectid]);
     }
 
     // ------------------------------------------------------------ comunes

@@ -40,4 +40,9 @@ $observers = [
         'eventname' => '\core\event\user_updated',
         'callback' => '\local_cee\observer::usuario_actualizado',
     ],
+    // Copia de la plantilla: reabre las sesiones de asistencia para la falta automática.
+    [
+        'eventname' => '\core\event\course_restored',
+        'callback' => '\local_cee\observer::curso_restaurado',
+    ],
 ];

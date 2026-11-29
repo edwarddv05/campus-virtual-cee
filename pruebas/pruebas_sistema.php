@@ -30,7 +30,18 @@ function caso(string $id, string $grupo, string $req, string $descripcion, strin
 $si = fn(bool $b) => $b ? 'Sí' : 'No';
 
 $u = fn(string $usuario) => $DB->get_record('user', ['username' => $usuario], '*', MUST_EXIST);
-$curso = fn(string $codigo) => $DB->get_record('course', ['shortname' => $codigo], '*', MUST_EXIST);
+// Los cursos se nombran CÓDIGO-AAAA-MM (año y mes de inicio): se busca la edición más reciente del código.
+$curso = function(string $codigo) use ($DB) {
+    if ($c = $DB->get_record('course', ['shortname' => $codigo])) {
+        return $c;
+    }
+    foreach ($DB->get_records_select('course', $DB->sql_like('shortname', '?'), [$codigo . '-%'], 'startdate DESC, id DESC') as $c) {
+        if (preg_match('/^' . preg_quote($codigo, '/') . '-\d{4}-\d{2}$/', $c->shortname)) {
+            return $c;
+        }
+    }
+    throw new moodle_exception('No existe el curso ' . $codigo);
+};
 $ctx = fn(string $codigo) => context_course::instance($curso($codigo)->id);
 $admin = $u('admin');
 $coord = $u('lramirez');
@@ -81,10 +92,10 @@ caso('R2', 'Roles', 'RF-07', 'La coordinadora no es administradora del sitio', '
     fn() => [!is_siteadmin($coord) && !has_capability('moodle/site:config', context_system::instance(), $coord), $si(is_siteadmin($coord))]);
 caso('R3', 'Roles', 'RF-08', 'La coordinadora crea cursos en la categoría del CEE', 'Sí',
     fn() => [has_capability('moodle/course:create', $catcee, $coord), $si(has_capability('moodle/course:create', $catcee, $coord))]);
-caso('R4', 'Roles', 'RF-10', 'La coordinadora ve el curso en borrador (SST-2026-II)', 'Sí',
-    fn() => [can_access_course($curso('SST-2026-II'), $coord), $si(can_access_course($curso('SST-2026-II'), $coord))]);
+caso('R4', 'Roles', 'RF-10', 'La coordinadora ve un curso oculto (PLANTILLA-CEE)', 'Sí',
+    fn() => [can_access_course($curso('PLANTILLA-CEE'), $coord), $si(can_access_course($curso('PLANTILLA-CEE'), $coord))]);
 caso('R5', 'Roles', 'RF-13', 'La coordinadora matricula estudiantes en los cursos del CEE', 'Sí',
-    fn() => [has_capability('enrol/manual:enrol', $ctx('GP-2026-II'), $coord), $si(has_capability('enrol/manual:enrol', $ctx('GP-2026-II'), $coord))]);
+    fn() => [has_capability('enrol/manual:enrol', $ctx('SI707U'), $coord), $si(has_capability('enrol/manual:enrol', $ctx('SI707U'), $coord))]);
 caso('R6', 'Roles', 'RF-14', 'La coordinadora gestiona las cohortes de la categoría del CEE', 'Sí',
     fn() => [has_capability('moodle/cohort:manage', $catcee, $coord), $si(has_capability('moodle/cohort:manage', $catcee, $coord))]);
 caso('R7', 'Roles', 'RF-11', 'La coordinadora puede copiar el curso plantilla', 'Sí', function() use ($ctx, $catcee, $coord, $si) {
@@ -93,29 +104,29 @@ caso('R7', 'Roles', 'RF-11', 'La coordinadora puede copiar el curso plantilla', 
     return [$ok, $si($ok)];
 });
 caso('R8', 'Roles', 'RF-21/28', 'La coordinadora ve y exporta las calificaciones y los registros', 'Sí', function() use ($ctx, $coord, $si) {
-    $ok = has_all_capabilities(['moodle/grade:viewall', 'gradeexport/xls:view', 'report/log:view'], $ctx('LSS-2026-I'), $coord);
+    $ok = has_all_capabilities(['moodle/grade:viewall', 'gradeexport/xls:view', 'report/log:view'], $ctx('SI707U'), $coord);
     return [$ok, $si($ok)];
 });
 caso('R9', 'Roles', 'RF-15/16', 'El docente edita su curso (agrega materiales y tareas)', 'Sí',
-    fn() => [has_capability('moodle/course:manageactivities', $ctx('GP-2026-II'), $docente), $si(has_capability('moodle/course:manageactivities', $ctx('GP-2026-II'), $docente))]);
-caso('R10', 'Roles', 'RNF-05', 'El docente no entra a un curso que no dicta (EXC-2026-II)', 'No',
-    fn() => [!can_access_course($curso('EXC-2026-II'), $docente), $si(can_access_course($curso('EXC-2026-II'), $docente))]);
+    fn() => [has_capability('moodle/course:manageactivities', $ctx('SI707U'), $docente), $si(has_capability('moodle/course:manageactivities', $ctx('SI707U'), $docente))]);
+caso('R10', 'Roles', 'RNF-05', 'El docente no entra a un curso que no dicta (PLANTILLA-CEE)', 'No',
+    fn() => [!can_access_course($curso('PLANTILLA-CEE'), $docente), $si(can_access_course($curso('PLANTILLA-CEE'), $docente))]);
 caso('R11', 'Roles', 'RF-19', 'El docente califica las entregas de su curso', 'Sí',
-    fn() => [has_capability('mod/assign:grade', $ctx('GP-2026-II'), $docente), $si(has_capability('mod/assign:grade', $ctx('GP-2026-II'), $docente))]);
+    fn() => [has_capability('mod/assign:grade', $ctx('SI707U'), $docente), $si(has_capability('mod/assign:grade', $ctx('SI707U'), $docente))]);
 caso('R12', 'Roles', 'RF-21', 'El docente exporta las calificaciones a Excel', 'Sí',
-    fn() => [has_capability('gradeexport/xls:view', $ctx('GP-2026-II'), $docente), $si(has_capability('gradeexport/xls:view', $ctx('GP-2026-II'), $docente))]);
+    fn() => [has_capability('gradeexport/xls:view', $ctx('SI707U'), $docente), $si(has_capability('gradeexport/xls:view', $ctx('SI707U'), $docente))]);
 caso('R13', 'Roles', 'RF-27', 'El docente ve el avance de cada estudiante', 'Sí',
-    fn() => [has_capability('report/progress:view', $ctx('GP-2026-II'), $docente), $si(has_capability('report/progress:view', $ctx('GP-2026-II'), $docente))]);
+    fn() => [has_capability('report/progress:view', $ctx('SI707U'), $docente), $si(has_capability('report/progress:view', $ctx('SI707U'), $docente))]);
 caso('R14', 'Roles', 'RF-17', 'La estudiante puede entregar tareas', 'Sí',
-    fn() => [has_capability('mod/assign:submit', $ctx('GP-2026-II'), $alumna), $si(has_capability('mod/assign:submit', $ctx('GP-2026-II'), $alumna))]);
+    fn() => [has_capability('mod/assign:submit', $ctx('SI707U'), $alumna), $si(has_capability('mod/assign:submit', $ctx('SI707U'), $alumna))]);
 caso('R15', 'Roles', 'RNF-05', 'La estudiante no puede editar el curso', 'No',
-    fn() => [!has_capability('moodle/course:manageactivities', $ctx('GP-2026-II'), $alumna), $si(has_capability('moodle/course:manageactivities', $ctx('GP-2026-II'), $alumna))]);
+    fn() => [!has_capability('moodle/course:manageactivities', $ctx('SI707U'), $alumna), $si(has_capability('moodle/course:manageactivities', $ctx('SI707U'), $alumna))]);
 caso('R16', 'Roles', 'RNF-05', 'La estudiante no ve las calificaciones de otros', 'No',
-    fn() => [!has_capability('moodle/grade:viewall', $ctx('GP-2026-II'), $alumna), $si(has_capability('moodle/grade:viewall', $ctx('GP-2026-II'), $alumna))]);
-caso('R17', 'Roles', 'RF-10', 'La estudiante no ve el curso en borrador', 'No',
-    fn() => [!can_access_course($curso('SST-2026-II'), $alumna), $si(can_access_course($curso('SST-2026-II'), $alumna))]);
+    fn() => [!has_capability('moodle/grade:viewall', $ctx('SI707U'), $alumna), $si(has_capability('moodle/grade:viewall', $ctx('SI707U'), $alumna))]);
+caso('R17', 'Roles', 'RF-10', 'La estudiante no ve el curso oculto (PLANTILLA-CEE)', 'No',
+    fn() => [!can_access_course($curso('PLANTILLA-CEE'), $alumna), $si(can_access_course($curso('PLANTILLA-CEE'), $alumna))]);
 caso('R18', 'Roles', 'RF-10', 'La estudiante no ve cursos ocultos aunque esté matriculada', 'No',
-    fn() => [!has_capability('moodle/course:viewhiddencourses', $ctx('GP-2026-II'), $alumna), $si(has_capability('moodle/course:viewhiddencourses', $ctx('GP-2026-II'), $alumna))]);
+    fn() => [!has_capability('moodle/course:viewhiddencourses', $ctx('SI707U'), $alumna), $si(has_capability('moodle/course:viewhiddencourses', $ctx('SI707U'), $alumna))]);
 caso('R19', 'Roles', 'RNF-05', 'Solo el administrador cambia el Área personal de todos', 'No (estudiante)',
     fn() => [!has_capability('moodle/my:manageblocks', context_system::instance(), $alumna), $si(has_capability('moodle/my:manageblocks', context_system::instance(), $alumna))]);
 caso('R20', 'Roles', 'RNF-05', 'La estudiante no entra a la administración del sitio', 'No',
@@ -129,12 +140,12 @@ caso('R21', 'Roles', 'RF-07', 'Página de inicio según el rol', 'admin → admi
 // ---------------------------------------------------------------------------
 // 3. Funciones del campus (matriz de requisitos)
 // ---------------------------------------------------------------------------
-$cursosCEE = $DB->get_records_select('course', "shortname IN ('GP-2026-II','EXC-2026-II','PBI-2026-II','DGP-2026-II','LSS-2026-I','SST-2026-II','PLANTILLA-CEE')");
-caso('F1', 'Funciones', 'RF-08/09', 'Los cursos del CEE son semanales y tienen fecha de inicio y fin', '7 de 7', function() use ($cursosCEE) {
+$cursosCEE = [$curso('SI707U'), $curso('PLANTILLA-CEE')];
+caso('F1', 'Funciones', 'RF-08/09', 'Los cursos del CEE son semanales y tienen fecha de inicio y fin', '2 de 2', function() use ($cursosCEE) {
     $n = count(array_filter($cursosCEE, fn($c) => $c->format === 'weeks' && $c->startdate && $c->enddate > $c->startdate));
-    return [$n === 7, "{$n} de " . count($cursosCEE)];
+    return [$n === count($cursosCEE), "{$n} de " . count($cursosCEE)];
 });
-caso('F2', 'Funciones', 'RF-20', 'Nota final de cada curso en escala 0–20, aprobación con 11', '7 de 7', function() use ($cursosCEE) {
+caso('F2', 'Funciones', 'RF-20', 'Nota final de cada curso en escala 0–20, aprobación con 11', '2 de 2', function() use ($cursosCEE) {
     $n = 0;
     foreach ($cursosCEE as $c) {
         $t = grade_item::fetch_course_item($c->id);
@@ -158,26 +169,26 @@ caso('F6', 'Funciones', 'RF-11', 'Curso plantilla del CEE disponible y oculto', 
     $p = $curso('PLANTILLA-CEE');
     return [!$p->visible, $p->fullname . ($p->visible ? ' (visible)' : ' (oculto)')];
 });
-caso('F7', 'Funciones', 'RF-14', 'La cohorte matricula a toda la promoción del diplomado', 'Miembros = matriculados por cohorte', function() use ($DB) {
-    $coh = $DB->get_record('cohort', ['idnumber' => 'DGP-2026-II'], '*', MUST_EXIST);
+caso('F7', 'Funciones', 'RF-14', 'La cohorte matricula a toda la promoción del curso', 'Miembros = matriculados por cohorte', function() use ($DB, $curso) {
+    $coh = $DB->get_record('cohort', ['idnumber' => $curso('SI707U')->shortname], '*', MUST_EXIST);
     $miembros = $DB->count_records('cohort_members', ['cohortid' => $coh->id]);
     $matriculados = $DB->count_records_sql("SELECT COUNT(ue.id) FROM {user_enrolments} ue JOIN {enrol} e ON e.id = ue.enrolid
         WHERE e.enrol = 'cohort' AND e.customint1 = ?", [$coh->id]);
     return [$miembros > 0 && $miembros === $matriculados, "{$miembros} miembros, {$matriculados} matriculados"];
 });
 caso('F8', 'Funciones', 'RF-18', 'Cuestionario con preguntas calificado sobre 20', '5 preguntas, nota máxima 20', function() use ($DB, $curso) {
-    $q = $DB->get_record('quiz', ['course' => $curso('GP-2026-II')->id], '*', MUST_EXIST);
+    $q = $DB->get_record('quiz', ['course' => $curso('SI707U')->id], '*', MUST_EXIST);
     $n = $DB->count_records('quiz_slots', ['quizid' => $q->id]);
     return [$n === 5 && (float) $q->grade === 20.0, "{$n} preguntas, nota máxima " . format_float($q->grade, 0)];
 });
-caso('F9', 'Funciones', 'RF-22', 'Cada curso tiene foro de avisos', '6 de 6', function() use ($DB, $cursosCEE) {
+caso('F9', 'Funciones', 'RF-22', 'Cada curso tiene foro de avisos', '1 de 1', function() use ($DB, $cursosCEE) {
     $n = 0;
     foreach ($cursosCEE as $c) {
         if ($c->shortname !== 'PLANTILLA-CEE') {
             $n += $DB->record_exists('forum', ['course' => $c->id, 'type' => 'news']) ? 1 : 0;
         }
     }
-    return [$n === 6, "{$n} de 6"];
+    return [$n === 1, "{$n} de 1"];
 });
 caso('F10', 'Funciones', 'RF-23', 'Mensajería entre docente y estudiantes activa', 'Activa con conversaciones', function() use ($DB, $CFG) {
     $n = $DB->count_records('messages');
@@ -218,24 +229,62 @@ caso('F18', 'Funciones', 'RNF-10', 'Solo plugins estándar, más los aprobados (
     }
     return [$n === 0, "{$n} adicionales (además de theme_cee, local_cee y mod_attendance)"];
 });
-caso('F19', 'Funciones', 'Asistencia', 'La plantilla del CEE tiene una asistencia con su sesión en cada semana', '8 de 8 semanas',
+caso('F19', 'Funciones', 'Asistencia', 'La plantilla tiene una asistencia con una sesión por semana, calificada sobre 20; el estudiante la marca en el horario de clase y quien no marcó queda con falta', '4 sesiones, nota sobre 20, automarcadas',
     function() use ($DB, $curso) {
         $c = $curso('PLANTILLA-CEE');
-        $n = $DB->count_records_sql('SELECT COUNT(DISTINCT cs.section) FROM {course_modules} cm
-            JOIN {modules} m ON m.id = cm.module AND m.name = ?
-            JOIN {course_sections} cs ON cs.id = cm.section
-            JOIN {attendance_sessions} s ON s.attendanceid = cm.instance
-            WHERE cm.course = ? AND cs.section BETWEEN 1 AND 8', ['attendance', $c->id]);
-        return [$n === 8, "{$n} de 8 semanas"];
+        $att = $DB->get_record('attendance', ['course' => $c->id], '*', MUST_EXIST);
+        $n = $DB->count_records('attendance_sessions', ['attendanceid' => $att->id]);
+        $auto = $DB->count_records('attendance_sessions', ['attendanceid' => $att->id, 'studentscanmark' => 1,
+            'autoassignstatus' => 1, 'automark' => 2]);
+        $estudiante = $DB->get_fieldset_select('attendance_statuses', 'acronym',
+            'attendanceid = ? AND deleted = 0 AND studentavailability IS NULL', [$att->id]);
+        $falta = $DB->get_field('attendance_statuses', 'acronym', ['attendanceid' => $att->id, 'deleted' => 0, 'setunmarked' => 1]);
+        $ok = $n === 4 && (float) $att->grade === 20.0 && $auto === $n && $estudiante === ['P'] && $falta === 'FI';
+        return [$ok, "{$n} sesiones, nota sobre " . format_float($att->grade, 0) . ", {$auto} automarcadas, "
+            . 'el estudiante marca ' . implode('/', $estudiante) . ", sin marcar = {$falta}"];
     });
-caso('F20', 'Funciones', 'Código', 'El código del curso y el periodo van en campos propios, aparte del nombre', 'GP · 2026-II',
+caso('F20', 'Funciones', 'Código', 'Código, periodo (AAAA-MM) y horas cronológicas en campos propios; nombre corto CÓDIGO-AAAA-MM', 'SI707U · AAAA-MM · horas',
     function() use ($curso) {
+        $c = $curso('SI707U');
         $datos = [];
-        foreach (\core_course\customfield\course_handler::create()->get_instance_data($curso('GP-2026-II')->id, true) as $d) {
+        foreach (\core_course\customfield\course_handler::create()->get_instance_data($c->id, true) as $d) {
             $datos[$d->get_field()->get('shortname')] = $d->get_value();
         }
-        $v = ($datos['cee_codigo'] ?? '') . ' · ' . ($datos['cee_periodo'] ?? '');
-        return [$v === 'GP · 2026-II', $v];
+        $v = ($datos['cee_codigo'] ?? '') . ' · ' . ($datos['cee_periodo'] ?? '') . ' · ' . ($datos['cee_horas'] ?? '') . ' h';
+        $ok = ($datos['cee_codigo'] ?? '') === 'SI707U' && preg_match('/^\d{4}-\d{2}$/', $datos['cee_periodo'] ?? '')
+            && $c->shortname === 'SI707U-' . $datos['cee_periodo'] && (int) ($datos['cee_horas'] ?? 0) > 0;
+        return [$ok, "{$c->shortname}: {$v}"];
+    });
+caso('F21', 'Funciones', 'RF-20', 'Nota final: 20 % asistencia y 20 % cada PC (media ponderada; lo demás pesa 0)', '2 de 2 cursos',
+    function() use ($cursosCEE) {
+        $n = 0;
+        $detalle = [];
+        foreach ($cursosCEE as $c) {
+            $cat = grade_category::fetch_course_category($c->id);
+            $pesos = [];
+            foreach (grade_item::fetch_all(['courseid' => $c->id, 'itemtype' => 'mod']) ?: [] as $i) {
+                $pesos[$i->idnumber ?: $i->itemname] = (float) $i->aggregationcoef;
+            }
+            $con = array_keys(array_filter($pesos));
+            sort($con);
+            $ok = (int) $cat->aggregation === GRADE_AGGREGATE_WEIGHTED_MEAN && $con === ['ASIS', 'PC1', 'PC2', 'PC3', 'PC4'];
+            $n += $ok ? 1 : 0;
+            $detalle[] = $c->shortname . ': ' . implode(', ', $con);
+        }
+        return [$n === count($cursosCEE), implode('; ', $detalle)];
+    });
+caso('F22', 'Funciones', 'RF-11', 'La plantilla dura 4 semanas y 20 horas cronológicas, con PC1 a PC4', '4 semanas · 20 h · 4 PC',
+    function() use ($DB, $curso) {
+        $c = $curso('PLANTILLA-CEE');
+        $semanas = (int) $DB->get_field_sql('SELECT MAX(section) FROM {course_sections} WHERE course = ?', [$c->id]);
+        $horas = '';
+        foreach (\core_course\customfield\course_handler::create()->get_instance_data($c->id, true) as $d) {
+            if ($d->get_field()->get('shortname') === 'cee_horas') {
+                $horas = $d->get_value();
+            }
+        }
+        $pcs = $DB->count_records('assign', ['course' => $c->id]);
+        return [$semanas === 4 && $horas === '20' && $pcs === 4, "{$semanas} semanas · {$horas} h · {$pcs} PC"];
     });
 
 // ---------------------------------------------------------------------------

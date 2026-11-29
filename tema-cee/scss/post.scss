@@ -262,6 +262,66 @@ html body.pagelayout-login #page .login-layout-left {
     border-left: 3px solid $cee-carmesi;
 }
 
+// Banner «SEMANA N» al inicio de cada semana del curso. Lo escribe el resumen de
+// la sección (<div class="cee-semana"><span>Semana N</span></div>); el título de la
+// sección queda vacío para que Moodle muestre las fechas de la semana.
+.cee-semana {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 1.25rem;
+    max-width: 48rem;
+    min-height: 3.75rem;
+    margin: 0 0 .75rem;
+    padding: .5rem 1rem;
+    overflow: hidden;
+    border-radius: $border-radius-lg;
+    color: #fff;
+    background:
+        repeating-linear-gradient(-55deg, transparent 0 46px, rgba(255, 255, 255, .06) 46px 58px, transparent 58px 120px),
+        linear-gradient(90deg, $cee-grafito 0%, #5a1424 45%, $cee-carmesi 100%);
+    // Líneas a ambos lados del texto, con un círculo en el extremo exterior.
+    &::before,
+    &::after {
+        content: "";
+        flex: 1;
+        height: 2px;
+        background: rgba(255, 255, 255, .85);
+    }
+    &::before {
+        background: radial-gradient(circle at 4px 50%, transparent 3px, rgba(255, 255, 255, .85) 3.5px, rgba(255, 255, 255, .85) 4.5px, transparent 5px) left center / 10px 10px no-repeat,
+            linear-gradient(rgba(255, 255, 255, .85), rgba(255, 255, 255, .85)) 9px center / calc(100% - 9px) 2px no-repeat;
+        height: 10px;
+    }
+    &::after {
+        background: radial-gradient(circle at 6px 50%, transparent 3px, rgba(255, 255, 255, .85) 3.5px, rgba(255, 255, 255, .85) 4.5px, transparent 5px) right center / 10px 10px no-repeat,
+            linear-gradient(rgba(255, 255, 255, .85), rgba(255, 255, 255, .85)) left center / calc(100% - 9px) 2px no-repeat;
+        height: 10px;
+    }
+    span {
+        font-size: 1.75rem;
+        font-weight: 800;
+        letter-spacing: .04em;
+        line-height: 1;
+        text-transform: uppercase;
+        white-space: nowrap;
+    }
+}
+.cee-semana-tema {
+    margin-bottom: .25rem;
+    font-weight: 600;
+    color: $cee-grafito;
+}
+@include media-breakpoint-down(sm) {
+    .cee-semana {
+        min-height: 3rem;
+        gap: .75rem;
+        span {
+            font-size: 1.35rem;
+        }
+    }
+}
+
 .badge.bg-primary,
 .badge-primary {
     background-color: $cee-carmesi !important;

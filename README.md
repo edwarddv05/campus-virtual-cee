@@ -22,7 +22,7 @@ Contraseña de todas las cuentas: `Campus-2026`. El administrador usa `Admin-202
 | Rol del CEE | Rol de Moodle | Usuario | Entra a | Qué ver |
 | --- | --- | --- | --- | --- |
 | Administrador | Administrador del sitio | `admin` | Administración del sitio | Administración del sitio, usuarios, roles y apariencia |
-| Coordinador académico | Gestor en la categoría CEE | `lramirez` | Gestión de cursos | Gestión de cursos, curso en borrador, matrículas, informes |
+| Coordinador académico | Gestor en la categoría CEE | `lramirez` | Gestión de cursos | Gestión de cursos, plantilla oculta, matrículas, informes |
 | Docente | Profesor | `cmendoza` | Área personal | Calificar entregas, avisos, libro de calificaciones |
 | Estudiante | Estudiante | `mfernandez` | Área personal | Línea de tiempo, entregas, notas 0–20, mensajes |
 
@@ -30,28 +30,30 @@ Solo el administrador puede cambiar el Área personal (Apariencia > Área person
 
 Para ver quién tiene qué rol: Administración del sitio > Informes > Informes personalizados > «Usuarios y roles en los cursos» y «Roles en las categorías».
 
-Hay 14 estudiantes más (por ejemplo, `luis.gutierrez@cee.local`) y otros dos docentes: `ana.paredes@cee.local` y `jorge.salazar@cee.local`.
+Hay 14 estudiantes más (por ejemplo, `luis.gutierrez@cee.local`) y otros dos docentes, sin cursos: `ana.paredes@cee.local` y `jorge.salazar@cee.local`.
 
 ## Datos de ejemplo
 
-Todos son ficticios. Las fechas se calculan desde el día en que se ejecuta la instalación, así que siempre hay una semana en curso, entregas próximas y notas publicadas:
+Las personas, entregas y notas son ficticias. Hay un solo curso, **Ingeniería de Software** (`SI707U-AAAA-MM`, categoría Sistemas), armado con el material real de la universidad, una semana por carpeta (S1 a S7). Las fechas se calculan desde el día de la instalación: el curso va en la semana 5 de 7, con la PC1 y la PC2 calificadas, la PC3 por vencer, un foro de debate y la asistencia tomada.
 
-- **Gestión de Proyectos con PMBOK 7**: en la semana 5 de 8, con entregas calificadas, un caso por vencer y un foro de debate.
-- **Excel Avanzado** y **Power BI**: iniciados hace 2 semanas y 1 semana, respectivamente.
-- **Diplomado en Gestión Pública**: empieza en 3 semanas.
-- **Lean Six Sigma**: terminado, con notas finales.
-- **Seguridad y Salud en el Trabajo**: en borrador, visible solo para el personal (RF-10).
+El material **no se versiona** (es de terceros y pesa ~15 MB). Antes de instalar, copia las carpetas `S1` … `S7` en `datos-demo/material/Software/`. Si faltan, cada material queda como un PDF de aviso. De los 19 PDF, tres son escaneados (`swebok2024.pdf`, `ArquitecturaSWEBOK.pdf` y `diseñosoftwareSWBOK2024.pdf`): el tutor IA no puede leerlos.
 
-Además hay avisos del docente, mensajes, clases en vivo en el calendario, materiales en PDF y portadas de curso con el isotipo del CEE. El script está en `datos-demo/`.
+Cada semana sigue el formato de la universidad: el título es el rango de fechas (lo pone Moodle), debajo va un banner «SEMANA N» con los colores del CEE (clase `cee-semana` del tema) y los materiales se llaman `S1-IS_Material_1-…`, `S2-IS_PC1-…`.
 
-También completa los requisitos de la matriz que no vienen listos en Moodle:
+Además hay avisos del docente, mensajes y clases en vivo en el calendario. El script está en `datos-demo/`.
+
+También completa los requisitos de la matriz que no vienen listos en Moodle, con las indicaciones del CEE:
 
 - **Política de privacidad** (RNF-06, Ley N.° 29733): toda cuenta nueva debe aceptarla en su primer ingreso. Las cuentas ficticias de la demo ya la aceptaron. El texto es una base y debe revisarlo el área legal de la UNI.
-- **Plantilla de curso CEE** (RF-11): curso oculto con 8 semanas, sílabo y una tarea sobre 20. La coordinadora lo copia desde Gestión de cursos > Copiar curso.
-- **Cohorte del diplomado** (RF-14): la promoción de DGP-2026-II se matricula como grupo, con una cohorte sincronizada.
-- **Cuestionario** (RF-18): autoevaluación de 5 preguntas en la semana 5 de PMBOK, calificada sobre 20.
-- **Asistencia** (plugin `mod_attendance`, que el instalador descarga fijado en un commit): cada semana de la plantilla y de PMBOK tiene una actividad «Asistencia · Semana N» con la sesión de la clase en vivo (martes, 7:00 p. m.). No lleva nota, para no alterar la escala de 0 a 20; el porcentaje se ve en el informe de asistencia. En PMBOK ya está tomada la asistencia de las clases pasadas.
-- **Código y periodo**: cada curso tiene los campos «Código del curso» (GP) y «Periodo» (2026-II), aparte del nombre. El nombre corto y el número ID siguen siendo la edición (GP-2026-II), porque Moodle los exige únicos y el código se repite en cada edición. Los campos se ven en el listado de cursos y solo los editan la coordinación y el administrador.
+- **Categorías por área**: Industrial, Sistemas y Datos, dentro de «Centro de Especialización Ejecutiva». Cada curso nuevo va a la de su área.
+- **Plantilla de curso CEE** (RF-11): curso oculto de **4 semanas y 20 horas cronológicas** (una clase de 5 h por semana; si la clase es de 4 h, el curso dura 16 h). Incluye el sílabo con la fórmula de notas, la asistencia y las prácticas PC1 a PC4, una por semana. La coordinadora la copia desde Gestión de cursos > Copiar curso.
+- **Nota final** (RF-20): 20 % asistencia + 20 % PC1 + 20 % PC2 + 20 % PC3 + 20 % PC4, sobre 20; se aprueba con 11. Es una media ponderada: la asistencia (número ID `ASIS`) y las prácticas (`PC1`…`PC4`) pesan 1 y lo demás, 0. Mientras el curso avanza, el total promedia solo lo ya calificado. Al copiar la plantilla, la fórmula viene incluida.
+- **Cohorte** (RF-14): los estudiantes del curso se matriculan como grupo, con una cohorte sincronizada.
+- **Cuestionario** (RF-18): autoevaluación de 5 preguntas en la semana 5, sin peso en la nota final.
+- **Asistencia** (plugin `mod_attendance`, que el instalador descarga fijado en un commit): una actividad «Asistencia» en la sección General, con una sesión por clase en vivo. Cada estudiante marca su asistencia con «Enviar asistencia» durante el horario de la clase; al terminar, la tarea programada del plugin pone «Falta injustificada» a quien no marcó. Se califica sobre 20 y pesa el 20 % de la nota final.
+- **Código, periodo y horas**: el nombre corto y el número ID son `CÓDIGO-AAAA-MM`, con el año y el mes de inicio (por ejemplo `SI707U-2026-10`), porque Moodle los exige únicos y el código se repite en cada edición. Además, cada curso tiene los campos «Código del curso», «Periodo» y «Horas cronológicas». Todas las horas son cronológicas (de 60 minutos), no académicas. Los campos se ven en el listado de cursos y solo los editan la coordinación y el administrador.
+
+Para cambiar el curso de ejemplo en un campus ya instalado, borra el curso anterior y vuelve a ejecutar `moodle-local\php\php.exe datos-demo\cargar_datos.php`. Las cuentas y la configuración se reutilizan, y se crea lo que falte.
 
 Las reglas de los diagramas BPMN que Moodle no trae están en el plugin `local_cee` (`local-cee/`):
 
@@ -74,10 +76,11 @@ Con el campus en marcha:
 
 ```powershell
 moodle-local\php\php.exe pruebas\pruebas_sistema.php
+moodle-local\php\php.exe pruebas\prueba_reglas.php
 powershell -ExecutionPolicy Bypass -File pruebas\prueba_respaldo.ps1
 ```
 
-El primero revisa el acceso, los permisos de cada rol y la configuración (49 casos), sin cambiar nada. El segundo hace un respaldo con `pg_dump` y `robocopy`, lo restaura en una base aparte y restaura un curso en uno nuevo; al terminar borra lo restaurado (5 casos). Los resultados quedan en `pruebas/resultados-*.json`, y el detalle está en `Reporte_de_Pruebas_Campus_Virtual_CEE.docx`.
+El primero revisa el acceso, los permisos de cada rol y la configuración (53 casos), sin cambiar nada. `prueba_reglas.php` comprueba las reglas de `local_cee` y la fórmula de notas (14 casos): crea cursos, matrículas y notas de prueba dentro de una transacción y al final la deshace, así que el campus queda igual. Califica por los dos caminos del docente: la tarea y el Informe del calificador. El último hace un respaldo con `pg_dump` y `robocopy`, lo restaura en una base aparte y restaura un curso en uno nuevo; al terminar borra lo restaurado (5 casos). Los resultados quedan en `pruebas/resultados-*.json`, y el detalle está en `Reporte_de_Pruebas_Campus_Virtual_CEE.docx`.
 
 ### Pruebas de estrés
 
@@ -219,7 +222,7 @@ Para restaurar un respaldo: detén `cee-apache`, ejecuta `pg_restore --clean -h 
 ```text
 tema-cee/        Tema institucional (theme_cee) (RF-30)
 local-cee/       Reglas del CEE (local_cee): carga docente, alerta de aprobación y certificado de participación
-datos-demo/      Configuración del sitio y datos de ejemplo (PHP CLI de Moodle)
+datos-demo/      Configuración del sitio y datos de ejemplo (PHP CLI de Moodle); material/ no se versiona
 scripts/         Instalación, inicio y parada (PowerShell); scripts/servidor/ para la PC servidor
 pruebas/         Pruebas del sistema, de respaldo y restauración y de estrés (pruebas/estres/)
 marketing/       Especificación y guía de la imagen de la pantalla de acceso

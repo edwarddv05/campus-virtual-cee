@@ -7,8 +7,8 @@
 // (at your option) any later version.
 
 /**
- * Reglas del CEE que Moodle no trae: límite de dos cursos por docente, alerta de
- * aprobación a la Dirección y certificado de participación (BPMN 2 y 3).
+ * Reglas del CEE que Moodle no trae: lÃ­mite de dos cursos por docente, alerta de
+ * aprobaciÃ³n a la DirecciÃ³n y certificado de participaciÃ³n (BPMN 2 y 3).
  *
  * @package   local_cee
  * @copyright 2026 Grupo 3 - Campus Virtual CEE
@@ -18,7 +18,7 @@
 defined('MOODLE_INTERNAL') || die();
 
 $plugin->component = 'local_cee';
-$plugin->version   = 2026112802;
+$plugin->version   = 2026112900;
 $plugin->release   = '1.0';
 $plugin->maturity  = MATURITY_STABLE;
 $plugin->requires  = 2026100200; // Moodle 5.3 LTS.

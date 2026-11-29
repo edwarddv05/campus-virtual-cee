@@ -3,9 +3,10 @@
 // Uso: php datos-demo/cargar_datos.php   (lo ejecuta scripts\instalar.ps1)
 //      php datos-demo/cargar_datos.php --solo-configuracion   (servidor: sin datos de ejemplo)
 //
-// Todo lo que crea es ficticio: personas, cursos, entregas y notas sirven
-// solo para mostrar el diseño. Las fechas se calculan desde el día en que se
-// ejecuta, para que siempre haya clases en curso, entregas próximas y notas.
+// Las personas, entregas y notas son ficticias. El curso de ejemplo usa el
+// material real de datos-demo/material/ (no se versiona; si falta, cada material
+// queda como un PDF de aviso). Las fechas se calculan desde el día en que se
+// ejecuta, para que siempre haya una semana en curso, entregas próximas y notas.
 
 define('CLI_SCRIPT', true);
 
@@ -23,6 +24,12 @@ require_once($CFG->dirroot . '/mod/assign/locallib.php');
 
 $datos = require(__DIR__ . '/contenido.php');
 $clave = 'Campus-2026';
+
+// Plantilla del CEE: 4 semanas, una clase por semana (sábado 9:00 a. m.) de 5 horas
+// cronológicas, es decir 20 h. Hay cursos de 4 h por clase (16 h): se cambia al copiar.
+const CEE_PLANTILLA_SEMANAS = 4;
+const CEE_PLANTILLA_CLASE = [5, 9];
+const CEE_PLANTILLA_HORAS_CLASE = 5;
 
 \core\session\manager::set_user(get_admin());
 
@@ -42,7 +49,7 @@ $ajustes = [
     'enablemycourses' => 1,            // RF-12: vista «Mis cursos» en la barra superior.
     'defaulthomepage' => HOMEPAGE_USER, // Página de inicio según el rol (ver cee_paginas_de_inicio).
     'enablecompletion' => 1,           // RF-27: avance de cada estudiante.
-    'grade_aggregation' => 11,         // Media simple de las calificaciones.
+    'grade_aggregation' => 10,         // Media ponderada: cada curso fija los pesos (ver cee_formula_de_notas).
     'grade_decimalpoints' => 1,
     'grade_displaytype' => 1,          // Valor real (0 a 20).
     'maxbytes' => 25 * 1024 * 1024,    // RNF-09.
@@ -66,6 +73,11 @@ foreach ($ajustes as $nombre => $valor) {
 }
 set_config('brandcolor', '#8c1028', 'theme_cee');
 set_config('enabled', 0, 'core_competency'); // Competencias: fuera del alcance de la matriz.
+// Sesiones de asistencia nuevas: las marca el estudiante en el horario de clase y, al cerrar,
+// quien no marcó queda con falta (igual que en cee_asistencia_automarcada).
+foreach (['studentscanmark_default' => 1, 'autoassignstatus' => 1, 'automark_default' => 2] as $nombre => $valor) {
+    set_config($nombre, $valor, 'attendance');
+}
 
 // Moodle permite a todo usuario autenticado reorganizar los bloques de su Área
 // personal (moodle/my:manageblocks), por eso el estudiante veía «Modo de edición».
@@ -124,7 +136,8 @@ $DB->update_record('user', (object) [
 ]);
 
 $soloconfiguracion = in_array('--solo-configuracion', $argv, true);
-if ($soloconfiguracion || $DB->record_exists('user', ['username' => 'mfernandez'])) {
+$cargados = array_filter(array_map(fn($c) => cee_curso($c['codigo']), $datos['cursos']));
+if ($soloconfiguracion || count($cargados) === count($datos['cursos'])) {
     cee_paginas_de_inicio();
     cee_informes_de_roles();
     cee_completar_configuracion(!$soloconfiguracion);
@@ -154,6 +167,11 @@ function cee_azar(string $semilla, int $n): int {
 cli_heading('Personas');
 $usuarios = [];
 foreach ($datos['personas'] as $p) {
+    // Si las cuentas ya existen (se cambió el curso de ejemplo), se reutilizan.
+    if ($existente = $DB->get_record('user', ['username' => $p['usuario'], 'deleted' => 0])) {
+        $usuarios[$p['usuario']] = $existente;
+        continue;
+    }
     $usuarios[$p['usuario']] = $gen->create_user([
         'username' => $p['usuario'],
         'password' => $clave,
@@ -180,8 +198,18 @@ $raiz = core_course_category::get_default();
 $raiz->update(['name' => 'Centro de Especialización Ejecutiva', 'idnumber' => 'CEE']);
 $categorias = [];
 foreach ($datos['categorias'] as $clavecat => $nombre) {
-    $categorias[$clavecat] = $gen->create_category(['name' => $nombre, 'parent' => $raiz->id, 'idnumber' => $clavecat]);
+    // Sin descripción propia, el generador de Moodle pone un texto de relleno («Lorem ipsum»).
+    $descripcion = '<p>Cursos de especialización del área de ' . $nombre . '.</p>';
+    $categorias[$clavecat] = $DB->get_record('course_categories', ['idnumber' => $clavecat])
+        ?: $gen->create_category(['name' => $nombre, 'parent' => $raiz->id, 'idnumber' => $clavecat,
+            'description' => $descripcion, 'descriptionformat' => FORMAT_HTML]);
+    if ($categorias[$clavecat]->description !== $descripcion) {
+        core_course_category::get($categorias[$clavecat]->id, MUST_EXIST, true)
+            ->update(['description' => $descripcion, 'descriptionformat' => FORMAT_HTML]);
+    }
 }
+// Los campos «Código», «Periodo» y «Horas» deben existir antes de crear los cursos.
+cee_codigo_y_periodo();
 // La coordinación académica es Gestor en la categoría del CEE (matriz de requisitos, sección 2).
 $gen->role_assign('manager', $usuarios['lramirez']->id, context_coursecat::instance($raiz->id)->id);
 
@@ -189,12 +217,20 @@ $gen->role_assign('manager', $usuarios['lramirez']->id, context_coursecat::insta
 cli_heading('Cursos');
 $maria = $usuarios['mfernandez'];
 foreach ($datos['cursos'] as $indice => $c) {
+    if (cee_curso($c['codigo'])) {
+        continue;
+    }
     $inicio = $lunes + $c['inicio'] * WEEKSECS;
     $fin = $inicio + count($c['semanas']) * WEEKSECS - $dia;
-    // El código identifica al curso (GP) y el periodo a la edición (2026-II): el nombre
-    // corto y el número ID son la edición, únicos en Moodle; el código va en su propio campo.
-    $edicion = $c['codigo'] . '-' . $c['periodo'];
+    // El código identifica al curso (SI707U) y el periodo a la edición: el año y el mes de
+    // inicio (2026-10), como pide el CEE. El nombre corto y el número ID son la edición,
+    // únicos en Moodle; el código, el periodo y las horas van además en campos propios.
+    $periodo = userdate($inicio, '%Y-%m', 'America/Lima', false);
+    $edicion = $c['codigo'] . '-' . $periodo;
     $curso = $gen->create_course([
+        'customfield_cee_codigo' => $c['codigo'],
+        'customfield_cee_periodo' => $periodo,
+        'customfield_cee_horas' => (string) (count($c['semanas']) * $c['horas_clase']),
         'fullname' => $c['nombre'],
         'shortname' => $edicion,
         'idnumber' => $edicion,
@@ -249,29 +285,38 @@ foreach ($datos['cursos'] as $indice => $c) {
         ]);
     }
 
-    // Semanas y sus actividades (RF-09, RF-15, RF-16).
+    // Semanas y sus actividades (RF-09, RF-15, RF-16). El título de la semana queda vacío
+    // para que Moodle muestre sus fechas; el resumen lleva el banner «SEMANA N» y el tema.
+    $material = 0;
     foreach ($c['semanas'] as $n => $semana) {
         $numero = $n + 1;
         $seccion = $DB->get_record('course_sections', ['course' => $curso->id, 'section' => $numero]);
         course_update_section($curso, $seccion, [
-            'name' => "Semana {$numero} · {$semana['tema']}",
-            'summary' => $semana['resumen'] ?? '',
+            'name' => null,
+            'summary' => cee_banner_semana($numero, $semana['tema'], $semana['resumen'] ?? ''),
             'summaryformat' => FORMAT_HTML,
         ]);
         $iniciosemana = $inicio + $n * WEEKSECS;
         foreach ($semana['items'] as $item) {
+            // Nombres como en la universidad: S1-IS_Material_1-…, S2-IS_PC1-…
+            $etiqueta = match (true) {
+                $item['tipo'] === 'archivo' => 'Material_' . (++$material) . '-',
+                isset($item['pc']) => "PC{$item['pc']}-",
+                default => '',
+            };
+            $item['nombre'] = "S{$numero}-{$c['sigla']}_{$etiqueta}{$item['nombre']}";
             cee_crear_item($gen, $curso, $numero, $item, $iniciosemana, $docente, $alumnos, $maria, $c);
         }
     }
 
-    // Sesiones en vivo en el calendario (RF-26).
+    // Sesiones en vivo en el calendario (RF-26), con su duración en horas cronológicas.
     foreach ($c['semanas'] as $n => $semana) {
         $gen->create_event([
-            'name' => 'Clase en vivo · ' . $semana['tema'],
+            'name' => 'Clase en vivo · Semana ' . ($n + 1) . ' · ' . $semana['tema'],
             'description' => 'Sesión síncrona de la semana ' . ($n + 1) . '. El enlace se publica en el foro de avisos.',
             'courseid' => $curso->id, 'eventtype' => 'course', 'userid' => $docente->id,
             'timestart' => $inicio + $n * WEEKSECS + $c['clase'][0] * $dia + $c['clase'][1] * HOURSECS,
-            'timeduration' => 2 * HOURSECS + 30 * MINSECS,
+            'timeduration' => $c['horas_clase'] * HOURSECS,
         ]);
     }
 
@@ -289,8 +334,13 @@ foreach ($datos['cursos'] as $indice => $c) {
 cli_heading('Mensajes');
 foreach ($datos['mensajes'] as $conversacion) {
     [$a, $b] = $conversacion['entre'];
+    if (\core_message\api::get_conversation_between_users([$usuarios[$a]->id, $usuarios[$b]->id])) {
+        continue;
+    }
     // Contactos mutuos: permite mensajes aunque no compartan un curso.
-    \core_message\api::add_contact($usuarios[$a]->id, $usuarios[$b]->id);
+    if (!\core_message\api::is_contact($usuarios[$a]->id, $usuarios[$b]->id)) {
+        \core_message\api::add_contact($usuarios[$a]->id, $usuarios[$b]->id);
+    }
     $conv = \core_message\api::create_conversation(\core_message\api::MESSAGE_CONVERSATION_TYPE_INDIVIDUAL,
         [$usuarios[$a]->id, $usuarios[$b]->id]);
     $total = count($conversacion['mensajes']);
@@ -333,16 +383,81 @@ cli_writeln("\nDatos de ejemplo cargados.");
  * varias veces: no duplica nada.
  */
 function cee_completar_configuracion(bool $condatos): void {
+    global $DB, $datos;
     cli_heading('Configuración complementaria');
     cee_seguridad_de_cuentas();
     cee_politica_de_privacidad($condatos);
     cee_codigo_y_periodo();
     cee_curso_plantilla();
-    cee_asistencia_semanal('PLANTILLA-CEE');
+    if ($plantilla = $DB->get_record('course', ['shortname' => 'PLANTILLA-CEE'])) {
+        cee_asistencia($plantilla, CEE_PLANTILLA_CLASE[0], CEE_PLANTILLA_CLASE[1], CEE_PLANTILLA_HORAS_CLASE);
+        cee_formula_de_notas($plantilla);
+    }
     if ($condatos) {
-        cee_cohorte_diplomado();
-        cee_cuestionario();
-        cee_asistencia_semanal('GP-2026-II');
+        foreach ($datos['cursos'] as $c) {
+            if ($curso = cee_curso($c['codigo'])) {
+                cee_asistencia($curso, $c['clase'][0], $c['clase'][1], $c['horas_clase']);
+                cee_cohorte($curso);
+                cee_cuestionario($curso, $c['sigla']);
+                cee_formula_de_notas($curso);
+            }
+        }
+    }
+}
+
+/**
+ * Edición más reciente de un curso a partir de su código (nombre corto CÓDIGO-AAAA-MM).
+ */
+function cee_curso(string $codigo): ?stdClass {
+    global $DB;
+    $cursos = $DB->get_records_select('course', $DB->sql_like('shortname', '?'), [$codigo . '-%'], 'startdate DESC, id DESC');
+    foreach ($cursos as $curso) {
+        if (preg_match('/^' . preg_quote($codigo, '/') . '-\d{4}-\d{2}$/', $curso->shortname)) {
+            return $curso;
+        }
+    }
+    return null;
+}
+
+/**
+ * Resumen de una semana: banner «SEMANA N» (estilo .cee-semana del tema), tema y resumen.
+ */
+function cee_banner_semana(int $numero, string $tema, string $resumen = ''): string {
+    return '<div class="cee-semana"><span>Semana ' . $numero . '</span></div>'
+        . '<p class="cee-semana-tema">' . s($tema) . '</p>' . $resumen;
+}
+
+/**
+ * Nota final (indicación del CEE): 20 % asistencia y 20 % cada práctica calificada,
+ * PC1 a PC4, en escala de 0 a 20. Es una media ponderada con peso 1 para la asistencia
+ * (ASIS) y las prácticas (PC1…PC4) y peso 0 para lo demás, como las autoevaluaciones.
+ * Mientras el curso avanza, el total promedia solo lo ya calificado.
+ */
+function cee_formula_de_notas(stdClass $curso): void {
+    $categoria = grade_category::fetch_course_category($curso->id);
+    $categoria->aggregation = GRADE_AGGREGATE_WEIGHTED_MEAN;
+    $categoria->aggregateonlygraded = 1;
+    $categoria->update();
+    foreach (grade_item::fetch_all(['courseid' => $curso->id, 'itemtype' => 'mod']) ?: [] as $item) {
+        $peso = in_array($item->idnumber, ['ASIS', 'PC1', 'PC2', 'PC3', 'PC4'], true) ? 1.0 : 0.0;
+        if ((float) $item->aggregationcoef !== $peso) {
+            $item->aggregationcoef = $peso;
+            $item->update();
+        }
+    }
+    grade_regrade_final_grades($curso->id);
+}
+
+/**
+ * Pone el número ID de una actividad y de su calificación (ASIS, PC1…), que usa la fórmula.
+ * Va en los dos: al calificar, Moodle copia a la calificación el número ID de la actividad.
+ */
+function cee_id_de_nota(int $courseid, string $modulo, int $instancia, string $idnumber): void {
+    set_coursemodule_idnumber(get_coursemodule_from_instance($modulo, $instancia, $courseid, false, MUST_EXIST)->id, $idnumber);
+    $item = grade_item::fetch(['courseid' => $courseid, 'itemtype' => 'mod', 'itemmodule' => $modulo, 'iteminstance' => $instancia]);
+    if ($item && $item->idnumber !== $idnumber) {
+        $item->idnumber = $idnumber;
+        $item->update();
     }
 }
 
@@ -359,9 +474,10 @@ function cee_seguridad_de_cuentas(): void {
 }
 
 /**
- * Código del curso y periodo en campos propios, separados del nombre.
- * El nombre corto y el número ID siguen siendo la edición (GP-2026-II) porque
- * Moodle los exige únicos; el código (GP) se repite en cada edición del curso.
+ * Código del curso, periodo y horas en campos propios, separados del nombre.
+ * El nombre corto y el número ID son la edición (SI707U-2026-10: código, año y mes
+ * de inicio) porque Moodle los exige únicos; el código se repite en cada edición.
+ * Las horas son cronológicas (no académicas): un curso de 4 semanas dura de 16 a 20 h.
  * Se ven en la tarjeta del curso y solo la coordinación y el administrador los editan.
  */
 function cee_codigo_y_periodo(): void {
@@ -374,8 +490,10 @@ function cee_codigo_y_periodo(): void {
     }
     $config = ['required' => 0, 'uniquevalues' => 0, 'locked' => 1, 'visibility' => 2, // 2 = todos lo ven.
         'defaultvalue' => '', 'displaysize' => 20, 'maxlength' => 20, 'ispassword' => 0, 'link' => '', 'linktarget' => ''];
-    $campos = ['cee_codigo' => ['Código del curso', 'Código fijo del curso en el catálogo del CEE, por ejemplo GP. Se repite en cada edición.'],
-        'cee_periodo' => ['Periodo', 'Periodo académico de esta edición, por ejemplo 2026-II.']];
+    $campos = ['cee_codigo' => ['Código del curso', 'Código fijo del curso en el catálogo del CEE, por ejemplo SI707U. Se repite en cada edición.'],
+        'cee_periodo' => ['Periodo', 'Año y mes de inicio de esta edición (AAAA-MM), por ejemplo 2026-12.'],
+        'cee_horas' => ['Horas cronológicas', 'Duración del curso en horas cronológicas (de 60 minutos), no académicas. '
+            . 'Un curso de 4 semanas dura entre 16 h (4 h por clase) y 20 h (5 h por clase).']];
     foreach ($campos as $corto => [$nombre, $ayuda]) {
         if ($DB->record_exists('customfield_field', ['shortname' => $corto, 'categoryid' => $categoria->id])) {
             continue;
@@ -386,9 +504,9 @@ function cee_codigo_y_periodo(): void {
             'description' => $ayuda, 'descriptionformat' => FORMAT_HTML, 'configdata' => $config]);
     }
 
-    // Completa los cursos con nombre corto «CÓDIGO-AAAA-PERIODO» que aún no los tienen.
+    // Completa los cursos con nombre corto «CÓDIGO-AAAA-MM» que aún no los tienen.
     foreach ($DB->get_records_select('course', 'id <> ?', [SITEID], '', 'id, shortname') as $curso) {
-        if (!preg_match('/^([A-Z]+)-(\d{4}-[IV]+)$/', $curso->shortname, $m)) {
+        if (!preg_match('/^([A-Z0-9]+)-(\d{4}-\d{2})$/', $curso->shortname, $m)) {
             continue;
         }
         $actual = [];
@@ -400,72 +518,106 @@ function cee_codigo_y_periodo(): void {
                 'customfield_cee_codigo' => $m[1], 'customfield_cee_periodo' => $m[2]]);
         }
     }
-    cli_writeln('  Campos «Código del curso» y «Periodo» listos');
+    cli_writeln('  Campos «Código del curso», «Periodo» y «Horas cronológicas» listos');
 }
 
 /**
- * Asistencia (mod_attendance): una actividad «Asistencia» en cada semana con la
- * sesión de la clase en vivo. Va sin nota para no alterar la escala de 0 a 20; el
- * porcentaje se ve en el informe de asistencia. En la plantilla las sesiones caen
- * en martes 7:00 p. m. y, al copiar el curso, Moodle las mueve a la nueva fecha de inicio.
- * En el curso de ejemplo se toma la asistencia de las semanas ya dictadas.
+ * Asistencia (mod_attendance): una actividad «Asistencia» en la sección General con una
+ * sesión por semana, la de la clase en vivo. Cada estudiante registra su asistencia
+ * durante el horario de la clase; al cerrar la sesión, quien no la registró queda con
+ * «Falta injustificada» (ver cee_asistencia_automarcada). Se califica sobre 20 (porcentaje
+ * de asistencia × 20) y pesa el 20 % de la nota final (número ID ASIS, ver
+ * cee_formula_de_notas). Al copiar la plantilla, Moodle mueve las sesiones a la nueva
+ * fecha de inicio. En el curso de ejemplo las clases ya dictadas tienen asistencia.
+ *
+ * @param int $dia día de la clase contado desde el lunes (5 = sábado)
+ * @param int $hora hora de inicio de la clase
+ * @param int $horas duración de la clase en horas cronológicas
  */
-function cee_asistencia_semanal(string $shortname): void {
+function cee_asistencia(stdClass $curso, int $dia, int $hora, int $horas): void {
     global $DB, $CFG;
     if (!file_exists($CFG->dirroot . '/mod/attendance/version.php')) {
         cli_writeln('  mod_attendance no está instalado: se omite la asistencia');
         return;
     }
     require_once($CFG->dirroot . '/mod/attendance/locallib.php');
-    $curso = $DB->get_record('course', ['shortname' => $shortname]);
-    if (!$curso || $DB->record_exists('attendance', ['course' => $curso->id])) {
+    if ($existente = $DB->get_record('attendance', ['course' => $curso->id], 'id, intro', IGNORE_MULTIPLE)) {
+        if ($existente->intro !== '') {
+            $DB->update_record('attendance', ['id' => $existente->id, 'intro' => '']);
+            rebuild_course_cache($curso->id, true);
+        }
+        cee_asistencia_automarcada((int) $existente->id);
         return;
     }
     $gen = new testing_data_generator();
     $semanas = (int) $DB->get_field_sql('SELECT MAX(section) FROM {course_sections} WHERE course = ?', [$curso->id]);
     $ahora = time();
-    $alumnos = get_role_users($DB->get_field('role', 'id', ['shortname' => 'student']), context_course::instance($curso->id),
-        false, 'u.id, u.username');
+    $contexto = context_course::instance($curso->id);
+    $alumnos = get_role_users($DB->get_field('role', 'id', ['shortname' => 'student']), $contexto, false, 'u.id, u.username');
     $docente = get_admin();
-    foreach (get_role_users($DB->get_field('role', 'id', ['shortname' => 'editingteacher']),
-            context_course::instance($curso->id)) as $profesor) {
+    foreach (get_role_users($DB->get_field('role', 'id', ['shortname' => 'editingteacher']), $contexto) as $profesor) {
         $docente = $profesor;
         break;
     }
+    $cm = $gen->create_module('attendance', ['course' => $curso->id, 'section' => 0,
+        'name' => 'Asistencia', 'grade' => 20, 'intro' => '', 'introformat' => FORMAT_HTML]);
+    cee_id_de_nota($curso->id, 'attendance', $cm->id, 'ASIS');
+    $registro = $DB->get_record('attendance', ['id' => $cm->id]);
+    $att = new mod_attendance_structure($registro, get_coursemodule_from_instance('attendance', $cm->id),
+        $curso, context_module::instance($cm->cmid));
+    $estados = [];
+    foreach (attendance_get_statuses($cm->id) as $estado) {
+        $estados[$estado->acronym] = $estado->id;
+    }
+    $conjunto = implode(',', $estados);
+    $tomadas = false;
     for ($n = 1; $n <= $semanas; $n++) {
-        $cm = $gen->create_module('attendance', ['course' => $curso->id, 'section' => $n,
-            'name' => "Asistencia · Semana {$n}", 'grade' => 0,
-            'intro' => '<p>Registro de asistencia a la clase en vivo de la semana. Lo toma el docente.</p>',
-            'introformat' => FORMAT_HTML]);
-        $att = new mod_attendance_structure($DB->get_record('attendance', ['id' => $cm->id]),
-            get_coursemodule_from_instance('attendance', $cm->id), $curso, context_module::instance($cm->cmid));
-        // Martes de la semana n, 7:00 p. m., 2 h 30 min (horario de las clases en vivo).
-        $fecha = $curso->startdate + ($n - 1) * WEEKSECS + DAYSECS + 19 * HOURSECS;
-        $sesion = $att->add_session((object) ['sessdate' => $fecha, 'duration' => 2 * HOURSECS + 30 * MINSECS,
+        $fecha = $curso->startdate + ($n - 1) * WEEKSECS + $dia * DAYSECS + $hora * HOURSECS;
+        $sesion = $att->add_session((object) ['sessdate' => $fecha, 'duration' => $horas * HOURSECS,
             'groupid' => 0, 'description' => "Clase en vivo · Semana {$n}", 'descriptionformat' => FORMAT_HTML,
             'descriptionitemid' => 0, 'timemodified' => $ahora, 'calendarevent' => 0, 'statusset' => 0, 'absenteereport' => 1]);
 
         // Curso de ejemplo: asistencia ya tomada en las clases pasadas.
-        if ($shortname === 'PLANTILLA-CEE' || $fecha + 3 * HOURSECS > $ahora || !$alumnos) {
+        $fin = $fecha + $horas * HOURSECS;
+        if ($curso->shortname === 'PLANTILLA-CEE' || $fin > $ahora || !$alumnos) {
             continue;
         }
-        $estados = [];
-        foreach (attendance_get_statuses($cm->id) as $estado) {
-            $estados[$estado->acronym] = $estado->id;
-        }
-        $conjunto = implode(',', $estados);
         foreach ($alumnos as $alumno) {
             // Casi todos presentes; algunas faltas y tardanzas estables por persona y semana.
-            $r = cee_azar($alumno->username . $shortname . $n, 20);
+            $r = cee_azar($alumno->username . $curso->shortname . $n, 20);
             $acronimo = $r < 15 ? 'P' : ($r < 17 ? 'R' : ($r < 19 ? 'FI' : 'FJ'));
             $DB->insert_record('attendance_log', ['sessionid' => $sesion, 'studentid' => $alumno->id,
                 'statusid' => $estados[$acronimo] ?? reset($estados), 'statusset' => $conjunto,
-                'timetaken' => $fecha + 3 * HOURSECS, 'takenby' => $docente->id, 'remarks' => '']);
+                'timetaken' => $fin, 'takenby' => $docente->id, 'remarks' => '']);
         }
-        $DB->update_record('attendance_sessions', ['id' => $sesion, 'lasttaken' => $fecha + 3 * HOURSECS,
-            'lasttakenby' => $docente->id]);
+        $DB->update_record('attendance_sessions', ['id' => $sesion, 'lasttaken' => $fin, 'lasttakenby' => $docente->id]);
+        $tomadas = true;
     }
-    cli_writeln("  Asistencia semanal en {$shortname} ({$semanas} semanas)");
+    if ($tomadas) {
+        attendance_update_users_grade($registro, array_keys($alumnos));
+    }
+    cee_asistencia_automarcada((int) $cm->id);
+    cli_writeln("  Asistencia en {$curso->shortname}: {$semanas} sesiones, nota sobre 20");
+}
+
+/**
+ * Asistencia que marca el propio estudiante: en cada sesión aparece «Enviar asistencia»
+ * solo durante el horario de la clase y registra «Presente» con un clic. Los demás
+ * estados los pone solo el docente. Al terminar la clase, la tarea programada de
+ * mod_attendance asigna «Falta injustificada» a quien no la registró.
+ */
+function cee_asistencia_automarcada(int $attendanceid): void {
+    global $DB;
+    foreach ($DB->get_records('attendance_statuses', ['attendanceid' => $attendanceid, 'deleted' => 0]) as $estado) {
+        $DB->update_record('attendance_statuses', ['id' => $estado->id,
+            'studentavailability' => $estado->acronym === 'P' ? null : 0,
+            'setunmarked' => $estado->acronym === 'FI' ? 1 : 0]);
+    }
+    $DB->execute('UPDATE {attendance_sessions} SET studentscanmark = 1, autoassignstatus = 1, automark = ?
+                   WHERE attendanceid = ?', [ATTENDANCE_AUTOMARK_CLOSE, $attendanceid]);
+    // Las clases ya dictadas no se vuelven a cerrar.
+    $DB->execute('UPDATE {attendance_sessions} SET automarkcompleted = 2
+                   WHERE attendanceid = ? AND sessdate + duration < ?', [$attendanceid, time()]);
 }
 
 /**
@@ -530,33 +682,44 @@ HTML;
 
 /**
  * RF-11: curso base del CEE, oculto, que la coordinación copia para abrir un
- * curso nuevo (Gestión de cursos > Copiar curso).
+ * curso nuevo (Gestión de cursos > Copiar curso). Sigue las indicaciones del CEE:
+ * 4 semanas, 20 horas cronológicas (5 h por clase; 16 h si la clase es de 4 h),
+ * asistencia y cuatro prácticas calificadas que pesan 20 % cada una.
  */
 function cee_curso_plantilla(): void {
     global $DB;
-    if ($DB->record_exists('course', ['shortname' => 'PLANTILLA-CEE'])) {
+    if ($plantilla = $DB->get_field('course', 'id', ['shortname' => 'PLANTILLA-CEE'])) {
+        // Las PC de la plantilla van sin descripción: la escribe el docente en su curso.
+        if ($DB->record_exists_select('assign', "course = ? AND intro <> ''", [$plantilla])) {
+            $DB->set_field('assign', 'intro', '', ['course' => $plantilla]);
+            rebuild_course_cache($plantilla, true);
+        }
         return;
     }
     $gen = new testing_data_generator();
-    $semanas = 8;
+    $semanas = CEE_PLANTILLA_SEMANAS;
+    $horas = $semanas * CEE_PLANTILLA_HORAS_CLASE;
+    $inicio = strtotime('monday next week');
     $curso = $gen->create_course([
         'fullname' => 'Plantilla de curso CEE',
         'shortname' => 'PLANTILLA-CEE',
         // Sin número ID: «Copiar curso» lo propone igual en la copia y Moodle no admite repetidos.
         'idnumber' => '',
         'category' => core_course_category::get_default()->id,
-        'summary' => '<p>Curso base del CEE. No se dicta: se copia desde Gestión de cursos &gt; Copiar curso '
-            . 'y en la copia se cambian el nombre, las fechas y el docente.</p>',
+        'summary' => '<p>Curso base del CEE. No se dicta: se copia desde Gestión de cursos &gt; Copiar curso. '
+            . 'En la copia se cambian el nombre, el nombre corto (CÓDIGO-AAAA-MM, con el año y el mes de inicio), '
+            . 'la categoría, las fechas, las horas y el docente.</p>',
         'summaryformat' => FORMAT_HTML,
         'format' => 'weeks',
         'numsections' => $semanas,
-        'startdate' => strtotime('monday next week'),
-        'enddate' => strtotime('monday next week') + $semanas * WEEKSECS - DAYSECS,
+        'startdate' => $inicio,
+        'enddate' => $inicio + $semanas * WEEKSECS - DAYSECS,
         'visible' => 0,
         'newsitems' => 5,
         'enablecompletion' => 1,
         'showcompletionconditions' => 1,
         'lang' => 'es',
+        'customfield_cee_horas' => (string) $horas,
     ], ['createsections' => true]);
 
     $total = grade_item::fetch_course_item($curso->id);
@@ -565,51 +728,61 @@ function cee_curso_plantilla(): void {
     $total->update();
 
     $gen->create_module('page', ['course' => $curso->id, 'section' => 0, 'name' => 'Sílabo del curso',
-        'content' => '<h3>Sílabo</h3><p><strong>Docente:</strong> (nombre)</p><p><strong>Objetivo:</strong> (qué logrará el participante)</p>'
-            . '<p><strong>Evaluación:</strong> escala de 0 a 20; se aprueba con 11.</p><p><strong>Horario de clases en vivo:</strong> (día y hora)</p>',
+        'content' => '<h3>Sílabo</h3><p><strong>Docente:</strong> (nombre)</p>'
+            . '<p><strong>Objetivo:</strong> (qué logrará el participante)</p>'
+            . "<p><strong>Duración:</strong> {$semanas} semanas, {$horas} horas cronológicas (una clase de "
+            . CEE_PLANTILLA_HORAS_CLASE . ' h por semana). Todas las horas del curso son cronológicas, de 60 minutos, no académicas.</p>'
+            . '<p><strong>Evaluación:</strong> escala de 0 a 20; se aprueba con 11.</p>'
+            . '<table class="table table-sm w-auto"><thead><tr><th>Componente</th><th>Peso</th></tr></thead><tbody>'
+            . '<tr><td>Asistencia</td><td>20 %</td></tr><tr><td>Práctica calificada 1 (PC1)</td><td>20 %</td></tr>'
+            . '<tr><td>Práctica calificada 2 (PC2)</td><td>20 %</td></tr><tr><td>Práctica calificada 3 (PC3)</td><td>20 %</td></tr>'
+            . '<tr><td>Práctica calificada 4 (PC4)</td><td>20 %</td></tr></tbody></table>'
+            . '<p><strong>Horario de clases en vivo:</strong> (día y hora)</p>',
         'contentformat' => FORMAT_HTML, 'printintro' => 0, 'completion' => COMPLETION_TRACKING_MANUAL]);
     for ($n = 1; $n <= $semanas; $n++) {
         $seccion = $DB->get_record('course_sections', ['course' => $curso->id, 'section' => $n]);
         course_update_section($curso, $seccion, [
-            'name' => "Semana {$n} · (tema de la semana)",
-            'summary' => '<p>Objetivo de la semana, materiales y actividad.</p>',
+            'name' => null, // Moodle muestra las fechas de la semana.
+            'summary' => cee_banner_semana($n, '(Tema de la semana)', '<p>Sube el material como S' . $n . '-SIGLA_Material_N-Título.</p>'),
             'summaryformat' => FORMAT_HTML,
         ]);
+        $vence = $inicio + ($n - 1) * WEEKSECS + 6 * DAYSECS + 23 * HOURSECS + 59 * MINSECS;
+        $pc = $gen->create_module('assign', ['course' => $curso->id, 'section' => $n, 'name' => "S{$n}-SIGLA_PC{$n}-(Tema)",
+            'intro' => '', 'introformat' => FORMAT_HTML, 'grade' => 20, 'gradepass' => 11, 'submissiondrafts' => 0,
+            'duedate' => $vence, 'allowsubmissionsfromdate' => $inicio + ($n - 1) * WEEKSECS,
+            'assignsubmission_onlinetext_enabled' => 1, 'assignsubmission_file_enabled' => 1,
+            'assignsubmission_file_maxfiles' => 3, 'assignsubmission_file_maxsizebytes' => 25 * 1024 * 1024,
+            'assignfeedback_comments_enabled' => 1, 'completion' => COMPLETION_TRACKING_AUTOMATIC, 'completionsubmit' => 1]);
+        cee_id_de_nota($curso->id, 'assign', $pc->id, "PC{$n}");
     }
-    $gen->create_module('assign', ['course' => $curso->id, 'section' => 1, 'name' => 'Tarea de la semana 1',
-        'intro' => '<p>Instrucciones de la tarea. Se entrega como texto o archivo (máximo 25 MB).</p>',
-        'introformat' => FORMAT_HTML, 'grade' => 20, 'gradepass' => 11, 'submissiondrafts' => 0,
-        'assignsubmission_onlinetext_enabled' => 1, 'assignsubmission_file_enabled' => 1,
-        'assignsubmission_file_maxfiles' => 3, 'assignsubmission_file_maxsizebytes' => 25 * 1024 * 1024,
-        'assignfeedback_comments_enabled' => 1, 'completion' => COMPLETION_TRACKING_AUTOMATIC, 'completionsubmit' => 1]);
-    cli_writeln('  Curso plantilla PLANTILLA-CEE creado (oculto)');
+    cli_writeln("  Curso plantilla PLANTILLA-CEE creado (oculto, {$semanas} semanas, {$horas} h)");
 }
 
 /**
- * RF-14: la promoción del diplomado se matricula como grupo con una cohorte
- * sincronizada, en lugar de estudiante por estudiante.
+ * RF-14: la promoción del curso se matricula como grupo con una cohorte
+ * sincronizada, en lugar de estudiante por estudiante. El número ID de la
+ * cohorte es el nombre corto del curso.
  */
-function cee_cohorte_diplomado(): void {
+function cee_cohorte(stdClass $curso): void {
     global $DB, $CFG;
     require_once($CFG->dirroot . '/cohort/lib.php');
-    $curso = $DB->get_record('course', ['shortname' => 'DGP-2026-II']);
-    if (!$curso || $DB->record_exists('cohort', ['idnumber' => 'DGP-2026-II'])) {
+    if ($DB->record_exists('cohort', ['idnumber' => $curso->shortname])) {
         return;
     }
     $categoria = context_coursecat::instance(core_course_category::get_default()->id);
-    $cohorte = (object) ['contextid' => $categoria->id, 'name' => 'Promoción Diplomado en Gestión Pública 2026-II',
-        'idnumber' => 'DGP-2026-II', 'description' => 'Participantes de la promoción 2026-II del diplomado.',
+    $cohorte = (object) ['contextid' => $categoria->id, 'name' => "Promoción {$curso->fullname} ({$curso->shortname})",
+        'idnumber' => $curso->shortname, 'description' => "Participantes de {$curso->fullname}, edición {$curso->shortname}.",
         'descriptionformat' => FORMAT_HTML, 'visible' => 1, 'component' => ''];
     $cohorte->id = cohort_add_cohort($cohorte);
 
     $manual = enrol_get_plugin('manual');
     $instanciamanual = $DB->get_record('enrol', ['courseid' => $curso->id, 'enrol' => 'manual']);
-    $alumnos = get_role_users($DB->get_field('role', 'id', ['shortname' => 'student']), context_course::instance($curso->id));
+    $rolalumno = $DB->get_field('role', 'id', ['shortname' => 'student']);
+    $alumnos = get_role_users($rolalumno, context_course::instance($curso->id));
     foreach ($alumnos as $a) {
         cohort_add_member($cohorte->id, $a->id);
     }
-    $plugin = enrol_get_plugin('cohort');
-    $plugin->add_instance($curso, ['customint1' => $cohorte->id, 'roleid' => $DB->get_field('role', 'id', ['shortname' => 'student'])]);
+    enrol_get_plugin('cohort')->add_instance($curso, ['customint1' => $cohorte->id, 'roleid' => $rolalumno]);
     require_once($CFG->dirroot . '/enrol/cohort/locallib.php');
     enrol_cohort_sync(new null_progress_trace(), $curso->id);
     // La matrícula queda solo por cohorte: se retira la manual de esas personas.
@@ -617,17 +790,21 @@ function cee_cohorte_diplomado(): void {
         $manual->unenrol_user($instanciamanual, $a->id);
     }
     enrol_cohort_sync(new null_progress_trace(), $curso->id);
-    cli_writeln('  Cohorte DGP-2026-II con ' . count($alumnos) . ' participantes, sincronizada con el diplomado');
+    cli_writeln("  Cohorte {$curso->shortname} con " . count($alumnos) . ' participantes, sincronizada con el curso');
 }
 
 /**
- * RF-18: cuestionario de autoevaluación en el curso de PMBOK.
+ * RF-18: autoevaluación de la semana 5 (arquitectura y diseño). No cuenta para la
+ * nota final: su peso es 0 (ver cee_formula_de_notas).
  */
-function cee_cuestionario(): void {
+function cee_cuestionario(stdClass $curso, string $sigla): void {
     global $DB, $CFG;
     require_once($CFG->dirroot . '/mod/quiz/locallib.php');
-    $curso = $DB->get_record('course', ['shortname' => 'GP-2026-II']);
-    if (!$curso || $DB->record_exists('quiz', ['course' => $curso->id])) {
+    if ($DB->record_exists_select('quiz', "course = ? AND intro <> ''", [$curso->id])) {
+        $DB->set_field('quiz', 'intro', '', ['course' => $curso->id]);
+        rebuild_course_cache($curso->id, true);
+    }
+    if ($DB->record_exists('quiz', ['course' => $curso->id])) {
         return;
     }
     $gen = new testing_data_generator();
@@ -635,9 +812,8 @@ function cee_cuestionario(): void {
     $abre = strtotime('today') - 2 * DAYSECS;
     $cierra = strtotime('today') + 7 * DAYSECS + 23 * HOURSECS + 59 * MINSECS;
     $quiz = $gen->create_module('quiz', [
-        'course' => $curso->id, 'section' => 5, 'name' => 'Autoevaluación · Principios y dominios de desempeño',
-        'intro' => '<p>Cinco preguntas para repasar la semana. Tienes 2 intentos; se toma la nota más alta.</p>',
-        'introformat' => FORMAT_HTML, 'showdescription' => 1,
+        'course' => $curso->id, 'section' => 5, 'name' => "S5-{$sigla}_Autoevaluación-Arquitectura y diseño de software",
+        'intro' => '', 'introformat' => FORMAT_HTML,
         'timeopen' => $abre, 'timeclose' => $cierra,
         'timelimit' => 20 * MINSECS, 'attempts' => 2, 'grademethod' => QUIZ_GRADEHIGHEST,
         'grade' => 20, 'sumgrades' => 5, 'preferredbehaviour' => 'deferredfeedback',
@@ -652,16 +828,16 @@ function cee_cuestionario(): void {
     $qtype = question_bank::get_qtype('multichoice');
     $html = fn(string $t) => ['text' => $t, 'format' => FORMAT_HTML];
     $preguntas = [
-        ['¿Qué enfoque propone el PMBOK 7 frente a ediciones anteriores?',
-            ['Principios y dominios de desempeño', 'Cinco grupos de procesos obligatorios', 'Solo metodologías ágiles', 'Un único ciclo de vida predictivo']],
-        ['¿Cuántos dominios de desempeño define el PMBOK 7?',
-            ['Ocho', 'Cinco', 'Diez', 'Doce']],
-        ['¿Qué dominio trata la relación con quienes influyen o son afectados por el proyecto?',
-            ['Interesados', 'Medición', 'Planificación', 'Incertidumbre']],
-        ['Según el principio de «valor», el éxito del proyecto se mide sobre todo por…',
-            ['los resultados que entrega a la organización', 'cumplir el cronograma inicial', 'el número de entregables', 'el presupuesto ejecutado']],
-        ['¿Qué artefacto registra los riesgos identificados y sus respuestas?',
-            ['Registro de riesgos', 'Acta de constitución', 'Estructura de desglose del trabajo', 'Diagrama de Gantt']],
+        ['¿Qué representa el diseño de la arquitectura del software?',
+            ['Una visión general del sistema, como el plano de una casa', 'El código fuente de cada módulo', 'El plan de pruebas del sistema', 'El cronograma del proyecto']],
+        ['¿En qué etapa se traduce el modelo de requerimientos al modelo de diseño?',
+            ['En el diseño de software, antes de la construcción', 'En el estudio de viabilidad', 'En la implantación', 'En el mantenimiento']],
+        ['¿Qué patrón arquitectónico organiza el sistema en capas que solo usan servicios de la capa inferior?',
+            ['Arquitectura en capas', 'Repositorio', 'Tubería y filtro', 'Cliente-servidor']],
+        ['En la arquitectura de repositorio, los subsistemas intercambian datos…',
+            ['mediante una base de datos central compartida', 'solo por mensajes entre sí', 'copiando archivos a mano', 'sin compartir datos']],
+        ['¿Qué principio de diseño de interfaces pide usar los términos y conceptos de quienes usan el sistema?',
+            ['Familiaridad del usuario', 'Uniformidad', 'Recuperabilidad', 'Diversidad de usuarios']],
     ];
     foreach ($preguntas as $i => [$texto, $opciones]) {
         $q = $qtype->save_question((object) ['category' => $categoria->id, 'qtype' => 'multichoice'], (object) [
@@ -681,7 +857,7 @@ function cee_cuestionario(): void {
         quiz_add_quiz_question($q->id, $DB->get_record('quiz', ['id' => $quiz->id]));
     }
     \mod_quiz\quiz_settings::create($quiz->id)->get_grade_calculator()->recompute_quiz_sumgrades();
-    cli_writeln('  Cuestionario de 5 preguntas en GP-2026-II (semana 5)');
+    cli_writeln("  Autoevaluación de 5 preguntas en {$curso->shortname} (semana 5, sin peso en la nota)");
 }
 
 /**
@@ -761,11 +937,20 @@ function cee_crear_item($gen, $curso, int $seccion, array $item, int $iniciosema
 
     switch ($item['tipo']) {
         case 'archivo':
+            // El material real está en datos-demo/material/<carpeta>/S1/…; si no está, va un PDF de aviso.
+            $ruta = __DIR__ . '/material/' . $c['carpeta'] . '/' . $item['archivo'];
             $borrador = file_get_unused_draft_itemid();
-            get_file_storage()->create_file_from_string([
+            $archivo = [
                 'component' => 'user', 'filearea' => 'draft', 'contextid' => context_user::instance($USER->id)->id,
-                'itemid' => $borrador, 'filepath' => '/', 'filename' => $item['archivo'],
-            ], cee_pdf($item['nombre'], $c['nombre'], $item['puntos'] ?? []));
+                'itemid' => $borrador, 'filepath' => '/', 'filename' => basename($item['archivo']),
+            ];
+            if (is_readable($ruta)) {
+                get_file_storage()->create_file_from_pathname($archivo, $ruta);
+            } else {
+                cli_writeln("    Falta {$c['carpeta']}/{$item['archivo']}: se sube un PDF de aviso");
+                get_file_storage()->create_file_from_string($archivo, cee_pdf($item['nombre'], $c['nombre'],
+                    ['Este material no estaba en datos-demo/material al cargar los datos de ejemplo.']));
+            }
             $cm = $gen->create_module('resource', $comun + [
                 'files' => $borrador, 'display' => RESOURCELIB_DISPLAY_OPEN,
                 'showsize' => 1, 'showtype' => 1, 'completion' => COMPLETION_TRACKING_MANUAL,
@@ -822,6 +1007,9 @@ function cee_crear_item($gen, $curso, int $seccion, array $item, int $iniciosema
                 'completion' => COMPLETION_TRACKING_AUTOMATIC,
                 'completionsubmit' => 1,
             ]);
+            if (isset($item['pc'])) {
+                cee_id_de_nota($curso->id, 'assign', $cm->id, "PC{$item['pc']}");
+            }
             cee_entregas($gen, $cm, $vence, $docente, $alumnos, $maria, $item);
             break;
         default:
