@@ -334,6 +334,7 @@ cli_writeln("\nDatos de ejemplo cargados.");
  */
 function cee_completar_configuracion(bool $condatos): void {
     cli_heading('Configuración complementaria');
+    cee_seguridad_de_cuentas();
     cee_politica_de_privacidad($condatos);
     cee_codigo_y_periodo();
     cee_curso_plantilla();
@@ -343,6 +344,18 @@ function cee_completar_configuracion(bool $condatos): void {
         cee_cuestionario();
         cee_asistencia_semanal('GP-2026-II');
     }
+}
+
+/**
+ * Bloqueo de la cuenta tras 10 intentos fallidos en 30 minutos; se desbloquea sola a los
+ * 30 minutos o antes desde su perfil (Administración del sitio → Usuarios). El cambio de
+ * contraseña al primer ingreso lo aplica local_cee a toda cuenta creada por la administración.
+ */
+function cee_seguridad_de_cuentas(): void {
+    set_config('lockoutthreshold', 10);
+    set_config('lockoutwindow', 30 * MINSECS);
+    set_config('lockoutduration', 30 * MINSECS);
+    cli_writeln('Bloqueo tras 10 intentos fallidos en 30 minutos.');
 }
 
 /**

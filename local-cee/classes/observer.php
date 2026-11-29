@@ -190,6 +190,71 @@ class observer {
         return grade_format_gradevalue($grade->finalgrade ?? null, $total);
     }
 
+    // ------------------------------------------------------------ cuentas
+
+    /** Usuarios cuya contraseña puso otra persona en esta petición. */
+    private static $claveajena = [];
+
+    /**
+     * Toda cuenta que crea la administración (formulario, CSV o servicio web) debe cambiar
+     * su contraseña al primer ingreso, aunque no se marque la casilla. No aplica a la línea
+     * de comandos: los datos de ejemplo y las pruebas de carga usan contraseñas fijas.
+     *
+     * @param \core\event\user_created $event
+     */
+    public static function usuario_creado(\core\event\user_created $event): void {
+        self::forzar_cambio((int) $event->objectid);
+    }
+
+    /**
+     * Si otra persona (la administración) puso la contraseña, el usuario debe cambiarla al
+     * ingresar. No cuenta cuando la cambia el propio usuario, ni el reinicio por correo, ni
+     * la actualización del cifrado al iniciar sesión (ahí aún no hay sesión o es la de invitado).
+     *
+     * @param \core\event\user_password_updated $event
+     */
+    public static function clave_actualizada(\core\event\user_password_updated $event): void {
+        $quien = (int) $event->userid;
+        $usuario = (int) $event->relateduserid;
+        if (!$quien || $quien == $usuario || isguestuser($quien) || !empty($event->other['forgottenreset'])) {
+            return;
+        }
+        if (self::forzar_cambio($usuario)) {
+            // El formulario de edición guarda sus preferencias (con la casilla sin marcar)
+            // después de este evento; se vuelve a aplicar al avisar que el usuario se actualizó.
+            self::$claveajena[$usuario] = true;
+        }
+    }
+
+    /**
+     * @param \core\event\user_updated $event
+     */
+    public static function usuario_actualizado(\core\event\user_updated $event): void {
+        $usuario = (int) $event->objectid;
+        if (isset(self::$claveajena[$usuario])) {
+            unset(self::$claveajena[$usuario]);
+            self::forzar_cambio($usuario);
+        }
+    }
+
+    /**
+     * Marca la cuenta para cambiar la contraseña en el próximo ingreso.
+     *
+     * @param int $userid
+     * @return bool si se marcó
+     */
+    private static function forzar_cambio(int $userid): bool {
+        if (CLI_SCRIPT || !$userid) {
+            return false;
+        }
+        $usuario = core_user::get_user($userid, 'id, auth, deleted');
+        if (!$usuario || $usuario->deleted || $usuario->auth !== 'manual') {
+            return false;
+        }
+        set_user_preference('auth_forcepasswordchange', 1, $usuario->id);
+        return true;
+    }
+
     // ------------------------------------------------------------ comunes
 
     /**

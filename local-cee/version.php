@@ -18,7 +18,7 @@
 defined('MOODLE_INTERNAL') || die();
 
 $plugin->component = 'local_cee';
-$plugin->version   = 2026112801;
+$plugin->version   = 2026112802;
 $plugin->release   = '1.0';
 $plugin->maturity  = MATURITY_STABLE;
 $plugin->requires  = 2026100200; // Moodle 5.3 LTS.
