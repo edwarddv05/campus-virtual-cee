@@ -41,6 +41,8 @@ class hook_callbacks {
             'src' => $widget,
             'data-api' => trim((string)get_config('local_cee', 'tutorapi')),
             'data-token' => (new \moodle_url('/local/cee/tutor/token.php'))->out(false),
+            // La conversación del chat sigue entre páginas mientras dure esta sesión de Moodle (cambia al volver a entrar).
+            'data-sesion' => substr(hash('sha256', sesskey()), 0, 16),
             'defer' => 'defer',
         ]));
     }
