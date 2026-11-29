@@ -27,4 +27,17 @@ $observers = [
         'eventname' => '\core\event\user_graded',
         'callback' => '\local_cee\observer::estudiante_calificado',
     ],
+    // Cuentas creadas o contraseñas puestas por la administración: cambio al primer ingreso.
+    [
+        'eventname' => '\core\event\user_created',
+        'callback' => '\local_cee\observer::usuario_creado',
+    ],
+    [
+        'eventname' => '\core\event\user_password_updated',
+        'callback' => '\local_cee\observer::clave_actualizada',
+    ],
+    [
+        'eventname' => '\core\event\user_updated',
+        'callback' => '\local_cee\observer::usuario_actualizado',
+    ],
 ];

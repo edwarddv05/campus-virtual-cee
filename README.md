@@ -74,7 +74,13 @@ Las reglas de los diagramas BPMN que Moodle no trae están en el plugin `local_c
 - **Carga docente** (BPMN 2): un docente dicta como máximo dos cursos en curso (sin fecha de fin o que aún no terminan). Si se le asigna un tercero como Profesor, Moodle no lo asocia y envía a la coordinación académica (Gestor) la notificación «Requerimiento de docente».
 - **Cierre del curso** (BPMN 3): cuando un estudiante ya tiene nota en todas las actividades, se compara su nota final con la mínima aprobatoria (11). Si aprobó, la coordinación académica recibe la notificación «Certificado de aprobación». Si no aprobó, el estudiante descarga su certificado de participación en PDF desde el curso.
 
+- **Cuentas nuevas**: toda cuenta que crea la administración (formulario, carga por CSV o servicio web) debe cambiar su contraseña en el primer ingreso, aunque no se marque la casilla «Forzar cambio de contraseña». Pasa lo mismo cuando la administración le pone una contraseña nueva a una cuenta que ya existe. No aplica a las cuentas creadas por la línea de comandos, como las de la demo y las de las pruebas de estrés.
+
 Las notificaciones llegan a la campana de Moodle; no usan correo.
+
+Las cuentas se bloquean tras 10 intentos fallidos en 30 minutos. Se desbloquean solas a los 30 minutos, o antes con «Desbloquear cuenta» en el perfil del usuario.
+
+Mientras no haya correo, no uses «Generar contraseña y notificar al usuario», porque la contraseña no le llegará a nadie. Escribe una contraseña inicial y entrégasela al usuario. El campus le pedirá cambiarla al entrar.
 
 Siguen pendientes, porque dependen del CEE: el correo (RF-02 y RF-24, falta su servidor SMTP) y el inicio de sesión institucional (RF-03).
 
