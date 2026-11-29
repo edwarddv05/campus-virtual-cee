@@ -8,6 +8,22 @@ Moodle 5.3 LTS con el tema institucional del CEE y datos de ejemplo, para mostra
 | PostgreSQL | 18.6 | `moodle-local/pgsql` (datos en `moodle-local/pgdata`, puerto 5433) |
 | PHP | 8.3 (servidor web integrado) | `moodle-local/php` |
 | Tema CEE (`theme_cee`, hijo de Boost) | 1.0 (versión estable, 08/11/2026) | `tema-cee/` |
+| Tutor IA del Grupo 5 | `G1B0Y/tutor-virtual-cee` con la lectura del campus | `tutor-ia/` |
+
+## Campus y tutor IA en la misma PC
+
+El repositorio trae el campus y, en `tutor-ia/`, el tutor IA con los cambios para leer los materiales del campus y responder solo de los cursos de cada usuario. Orden en la PC servidor:
+
+1. **Tutor:** sigue `tutor-ia/docs/GUIA_INTEGRACION_CAMPUS.md`, secciones 3 y 4: Docker Desktop, `copy .env.example .env` (con una contraseña propia en `POSTGRES_PASSWORD`) y modelos. No cargues cursos a mano.
+2. **Campus:** `instalar-servidor.ps1 -Dominio … -MemoriaPgMb 512 -ProcesosPhp 8 -RutaTutor <ruta>\tutor-ia` (ver [Con el tutor IA en la misma PC](#con-el-tutor-ia-en-la-misma-pc)). Genera la clave del tutor, la pone en el campus y en `tutor-ia\.env`.
+3. **Apache → tutor:** copia `tutor-ia\infra\cee\apache-tutor.conf` a `C:\CEE-Campus\apps\Apache24\conf\extra\tutor-cee.conf` y reinicia `cee-apache`.
+4. **Arrancar el tutor:** en `tutor-ia`, `docker compose -f docker-compose.yml -f docker-compose.cee.yml up -d --build`.
+
+Desde ahí todo es automático:
+
+- el chat aparece en el campus para quien inició sesión;
+- el tutor lee los PDF de los cursos cada 5 minutos;
+- cada usuario recibe respuestas solo de sus cursos y del material general de la portada.
 
 ## Uso
 

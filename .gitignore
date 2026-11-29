@@ -12,6 +12,7 @@
 !/local-cee/
 !/datos-demo/
 !/pruebas/
+!/tutor-ia/
 pruebas/resultados-*.json
 
 # Material real del curso de ejemplo (no se versiona: es de terceros y pesa).
