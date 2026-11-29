@@ -33,7 +33,13 @@ body { margin: 0; background: var(--fondo); }
 .tutor-boton .robot-ojos { transform-box: fill-box; transform-origin: center; animation: robot-parpadeo 5s infinite; }
 .tutor-boton:hover .robot-antena { fill: #ffbf47; }
 @keyframes robot-parpadeo { 0%, 92%, 100% { transform: scaleY(1); } 95% { transform: scaleY(0.1); } }
-@media (prefers-reduced-motion: reduce) { .tutor-boton .robot-ojos { animation: none; } }
+.tutor-lanzador { position: relative; }
+.tutor-punto { position: absolute; right: 1px; bottom: 1px; width: 15px; height: 15px; box-sizing: border-box; border-radius: 50%; border: 2px solid #fff; background: #9ca3af; pointer-events: none; }
+.tutor-punto--disponible { background: #22c55e; }
+.tutor-punto--disponible::after { content: ""; position: absolute; inset: -2px; border-radius: 50%; border: 2px solid #22c55e; animation: tutor-latido 2.4s ease-out infinite; }
+.tutor-punto--degradado { background: #f59e0b; }
+@keyframes tutor-latido { from { transform: scale(1); opacity: 0.7; } to { transform: scale(2.1); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .tutor-boton .robot-ojos, .tutor-punto--disponible::after { animation: none; } }
 .tutor-boton:hover { background: var(--cee-rojo-oscuro); }
 .tutor-boton:focus-visible, .tutor-cerrar:focus-visible { outline: 3px solid #ffbf47; outline-offset: 2px; }
 .tutor-panel { width: min(380px, calc(100vw - 32px)); height: min(560px, calc(100vh - 110px)); height: min(560px, calc(100dvh - 110px)); display: flex; flex-direction: column; background: #fff; border-radius: 14px; box-shadow: 0 10px 30px rgb(0 0 0 / 0.18); overflow: hidden; }

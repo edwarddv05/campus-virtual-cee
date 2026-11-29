@@ -1,20 +1,35 @@
 import { useId } from "react";
-import simbolo from "./marca/cee-simbolo.png";
+
+/**
+ * Isotipo del CEE (la «C» negra, roja y gris) en vectores, en un lienzo de 256 × 256.
+ * Medido sobre tema-cee/pix/isotipo.png del campus.
+ */
+function Isotipo({ recorte, transform }: { recorte: string; transform: string }) {
+  return (
+    <g transform={transform}>
+      <defs>
+        <clipPath id={recorte}>
+          <path d="M94 37 H256 L218 94 H90 L38 130 L96 166 H254 L212 218 H94 A91 90.5 0 0 1 94 37 Z" />
+        </clipPath>
+      </defs>
+      <g clipPath={`url(#${recorte})`}>
+        <rect width="256" height="256" fill="#000" />
+        <path d="M172 37 H260 L222 94 H90 Z" fill="#959595" />
+        <path d="M38 130 L-10 154 V260 H233 L96 166 Z" fill="#861522" />
+        <path d="M96 166 H260 V260 H233 Z" fill="#959595" />
+      </g>
+    </g>
+  );
+}
 
 /**
  * Robot del tutor: busto blanco con visor oscuro y el isotipo del CEE en el pecho.
  * Pensado para ir sobre el círculo rojo del botón y de la cabecera.
  */
 export default function Robot({ className }: { className?: string }) {
-  const placa = `placa-${useId().replace(/:/g, "")}`;
+  const recorte = `isotipo-${useId().replace(/:/g, "")}`;
   return (
     <svg className={className} viewBox="0 0 64 64" aria-hidden="true" focusable="false">
-      <defs>
-        <clipPath id={placa}>
-          <rect x="22" y="39" width="20" height="20" rx="4" />
-        </clipPath>
-      </defs>
-
       {/* Antena */}
       <line x1="32" y1="7" x2="32" y2="13" stroke="#fff" strokeWidth="2" strokeLinecap="round" />
       <circle className="robot-antena" cx="32" cy="6" r="2.6" fill="#fff" />
@@ -36,9 +51,8 @@ export default function Robot({ className }: { className?: string }) {
       <rect x="27" y="32" width="10" height="4" fill="#d6d6d6" />
       <rect x="12" y="35" width="40" height="34" rx="11" fill="#fff" />
 
-      {/* Placa con el isotipo del CEE */}
-      <image href={simbolo} x="22" y="39" width="20" height="20" clipPath={`url(#${placa})`} preserveAspectRatio="xMidYMid slice" />
-      <rect x="22" y="39" width="20" height="20" rx="4" fill="none" stroke="#d6d6d6" strokeWidth="1" />
+      {/* Isotipo del CEE en el pecho: 20 de ancho, centrado en (32, 48) */}
+      <Isotipo recorte={recorte} transform="translate(21.9 38.05) scale(0.078)" />
     </svg>
   );
 }
