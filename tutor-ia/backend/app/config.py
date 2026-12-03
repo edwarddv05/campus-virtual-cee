@@ -1,6 +1,7 @@
 """Configuración leída de variables de entorno (archivo .env en local)."""
 
 from functools import lru_cache
+from pathlib import Path
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -14,11 +15,12 @@ class Configuracion(BaseSettings):
     ollama_url: str = "http://localhost:11434"
     # Orígenes que pueden llamar a la API desde el navegador (widget y campus simulado).
     origenes_permitidos: list[str] = ["http://localhost:5173", "http://127.0.0.1:5173"]
+    directorio_widget: Path | None = None
     # Segundos máximos que se espera a cada servicio en /salud.
     timeout_salud: float = 3.0
 
     # --- RAG (valores iniciales; se calibran en el benchmark de la Fase 2) ---
-    # "sentence-transformers" (real) o "hash" (solo pruebas y CI: no entiende significado, solo palabras).
+    # "e5-onnx" se usa en el perfil de bajo consumo. "hash" es solo para pruebas.
     embeddings_proveedor: str = "sentence-transformers"
     # Elegidos con el benchmark del 07/11/2026 (benchmark/resultados/): e5-small encontró 20/20 respuestas y
     # granite3.3:2b no inventó en ninguna de las 10 preguntas trampa (qwen2.5:1.5b inventó una fecha de inicio).

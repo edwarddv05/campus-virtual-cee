@@ -1,3 +1,3 @@
 @echo off
-powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\detener.ps1"
+powershell -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\detener.ps1" -ConTutor
 pause

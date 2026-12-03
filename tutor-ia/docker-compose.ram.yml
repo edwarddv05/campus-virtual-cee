@@ -1,0 +1,21 @@
+services:
+  db:
+    command: ["postgres", "-c", "shared_buffers=32MB", "-c", "work_mem=4MB", "-c", "max_connections=30"]
+    mem_limit: ${MEMORIA_DB_RAM:-192m}
+
+  ollama:
+    environment:
+      OLLAMA_KEEP_ALIVE: "10m"
+      OLLAMA_CONTEXT_LENGTH: "4096"
+      OLLAMA_FLASH_ATTENTION: "1"
+      OLLAMA_KV_CACHE_TYPE: q8_0
+    mem_limit: ${MEMORIA_OLLAMA_RAM:-2450m}
+
+  api:
+    build:
+      target: ram
+    environment:
+      EMBEDDINGS_PROVEEDOR: e5-onnx
+      TOKENIZERS_PARALLELISM: "false"
+      OPENBLAS_NUM_THREADS: "1"
+    mem_limit: ${MEMORIA_API_RAM:-512m}

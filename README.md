@@ -12,6 +12,20 @@ Moodle 5.3 LTS con el tema institucional del CEE y datos de ejemplo, para mostra
 
 ## Campus y tutor IA en la misma PC
 
+### Demo local en Windows
+
+Ejecuta `instalar.bat` una vez. Para la instalación de menor consumo, ejecuta después `instalar-tutor-nativo.bat`. El instalador usa Python 3.14 x64 con el lanzador `py`, Node.js 22.12+ o 24 y Visual Studio Build Tools con C++ y Windows SDK. El tutor y Moodle comparten el motor PostgreSQL local, cada uno con su propia base de datos. Ollama y la API arrancan como procesos de Windows.
+
+`iniciar.bat` detecta si instalaste el tutor nativo. Si eliges la instalación con Docker, abre Docker Desktop antes de ejecutarlo. En ambos casos, la primera vez se descargan los modelos que falten.
+
+Abre [el campus local](http://localhost:8080) e inicia sesión con una cuenta de ejemplo para ver el tutor. El chat usa los PDF legibles de los cursos del usuario. La primera sincronización puede tardar un poco. `detener.bat` detiene ambos servicios y conserva sus datos.
+
+El tutor nativo escucha en el puerto 18091. Sus registros están en `moodle-local/tutor-nativo`. La variante Docker usa 18090 para el widget y 18000 para la API, en el proyecto Compose `tutor-cee-optimizado`. Los puertos del tutor local solo escuchan en esta PC.
+
+En las pruebas locales de Windows del 3 de diciembre de 2026, Moodle, PostgreSQL, la API y Ollama registraron un pico conjunto de **2,78 GB** de memoria residente. Las pruebas incluyeron un reinicio, acceso al campus desde el navegador y preguntas con una sesión de estudiante. Las dos respuestas con fuentes tardaron entre 11 y 18 segundos con el modelo cargado. La cifra mide los procesos del servidor y excluye el navegador y las demás aplicaciones.
+
+### En el servidor del CEE
+
 El repositorio trae el campus y, en `tutor-ia/`, el tutor IA con los cambios para leer los materiales del campus y responder solo de los cursos de cada usuario. Orden en la PC servidor:
 
 1. **Tutor:** sigue `tutor-ia/docs/GUIA_INTEGRACION_CAMPUS.md`, secciones 3 y 4: Docker Desktop, `copy .env.example .env` (con una contraseña propia en `POSTGRES_PASSWORD`) y modelos. No cargues cursos a mano.
@@ -28,7 +42,7 @@ Desde ahí todo es automático:
 ## Uso
 
 1. `instalar.bat`: la primera vez descarga unos 560 MB de las fuentes oficiales, instala Moodle y carga los datos de ejemplo (10–15 min).
-2. `iniciar.bat`: arranca PostgreSQL, el servidor web y el cron, y abre http://localhost:8080
+2. `iniciar.bat`: arranca Moodle, su cron y el tutor, y abre http://localhost:8080
 3. `detener.bat`: apaga todo.
 
 ## Cuentas de ejemplo
@@ -151,7 +165,9 @@ Sin `-Certificado` funciona solo por HTTP, para pruebas en la red local. Si no h
 
 ### Con el tutor IA en la misma PC
 
-El tutor del Grupo 5 ([G1B0Y/tutor-virtual-cee](https://github.com/G1B0Y/tutor-virtual-cee)) corre en Docker en la misma PC y usa ~3–3,5 GB. Para dejarle memoria, se baja la de Moodle con dos parámetros:
+El tutor del Grupo 5 ([G1B0Y/tutor-virtual-cee](https://github.com/G1B0Y/tutor-virtual-cee)) corre en Docker en la misma PC. Para usar el perfil de bajo consumo en el servidor, agrega `-f docker-compose.ram.yml` al final de la lista de archivos Compose y ejecuta `up -d --build`. Este perfil usa E5-small INT8 para la búsqueda y Granite 2B con caché de contexto de 8 bits. Ollama libera el modelo después de 10 minutos sin consultas, por lo que la siguiente pregunta puede tardar más mientras vuelve a cargarlo.
+
+En Moodle puedes ajustar la RAM con dos parámetros:
 
 ```powershell
 .\scripts\servidor\instalar-servidor.ps1 -Dominio campus.cee.uni.edu.pe -Certificado C:\certs\campus.pem -ClavePrivada C:\certs\campus.key -MemoriaPgMb 512 -ProcesosPhp 8
@@ -182,7 +198,7 @@ El campus es la **única** fuente: el docente sube sus PDF al curso y el tutor l
 - **Material general** (reglamento, guías del CEE): se sube como **Archivo** o **Carpeta** a la portada del sitio. El tutor se lo muestra a todos, sin importar sus cursos.
 - El tutor revisa la lista cada `CAMPUS_CADA_MINUTOS` (5 por defecto). Si nada cambió, el campus responde 304 y el tutor no hace nada más.
 - *Plugins locales > Materiales del tutor IA* muestra qué lee el tutor y qué no, con el motivo.
-- En local (`iniciar.bat`), el tutor usa `CAMPUS_URL=http://host.docker.internal:8080` y `CAMPUS_HOST=localhost:8080`. La clave se pone a mano una vez, en *Reglas del CEE* y en el `.env` del tutor, y el chat apunta a `http://localhost:8090/widget/tutor-cee.js` y `http://localhost:8090/api`.
+- En local, el instalador nativo guarda la clave en `moodle-local/tutor-nativo/credenciales.json`. Docker usa `tutor-ia/.env.ram`. `iniciar.bat` configura Moodle con la clave y la dirección del widget.
 
 Qué lee: los PDF de las actividades **Archivo** y **Carpeta** que un estudiante matriculado ve hoy. Por eso el curso, la sección y la actividad tienen que estar visibles, sin restricciones de acceso (fecha, grupo o avance), y la actividad no puede estar en proceso de borrado. De una actividad Archivo se lee solo el archivo principal. El tutor solo entiende PDF con texto: un Word, un PowerPoint o un PDF escaneado no le sirven (el escaneado queda anotado con su error).
 

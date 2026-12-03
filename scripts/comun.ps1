@@ -34,7 +34,7 @@ function PgCtl([string]$argumentos) {
 function IniciarPostgres {
     if (PostgresActivo) { return }
     $log = Join-Path $Local 'postgres.log'
-    if ((PgCtl "start -D `"$PgData`" -w -l `"$log`" -o `"-p $PgPort`"") -ne 0) {
+    if ((PgCtl "start -D `"$PgData`" -w -l `"$log`" -o `"-p $PgPort -c shared_buffers=64MB -c work_mem=4MB`"") -ne 0) {
         throw 'No se pudo iniciar PostgreSQL. Revisa moodle-local\postgres.log'
     }
 }
@@ -46,6 +46,13 @@ function DetenerPostgres {
 function Moodle([string[]]$argumentos) {
     & $Php @argumentos
     if ($LASTEXITCODE -ne 0) { throw "Falló: php $($argumentos -join ' ')" }
+}
+
+function ConfigurarTutorMoodle([string]$clave, [string]$widget, [string]$api) {
+    $cfg = Join-Path $MoodleDir 'admin\cli\cfg.php'
+    Moodle @($cfg, '--component=local_cee', '--name=tutorclave', "--set=$clave") | Out-Null
+    Moodle @($cfg, '--component=local_cee', '--name=tutorwidget', "--set=$widget") | Out-Null
+    Moodle @($cfg, '--component=local_cee', '--name=tutorapi', "--set=$api") | Out-Null
 }
 
 # Última versión de PHP 8.3 NTS x64 para Windows, con su SHA-256. Las versiones
@@ -89,7 +96,7 @@ function InstalarAsistencia([string]$descargas, [string]$public) {
 }
 
 # php.ini común al MVP local y al servidor.
-function PhpIni([string]$dirPhp, [string]$logErrores) {
+function PhpIni([string]$dirPhp, [string]$logErrores, [int]$opcacheMb = 256) {
     return @"
 ; Generado por los scripts del campus CEE
 extension_dir = "ext"
@@ -108,7 +115,7 @@ extension=zip
 zend_extension=opcache
 opcache.enable=1
 opcache.enable_cli=0
-opcache.memory_consumption=256
+opcache.memory_consumption=$opcacheMb
 opcache.max_accelerated_files=20000
 opcache.revalidate_freq=2
 max_input_vars = 5000

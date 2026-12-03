@@ -10,6 +10,7 @@ from functools import lru_cache
 import psycopg
 from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from app.config import Configuracion, obtener_configuracion
@@ -70,6 +71,9 @@ app.add_middleware(
     allow_methods=["GET", "POST"],
     allow_headers=["*"],
 )
+
+if directorio_widget := obtener_configuracion().directorio_widget:
+    app.mount("/widget", StaticFiles(directory=directorio_widget), name="widget")
 
 
 @lru_cache

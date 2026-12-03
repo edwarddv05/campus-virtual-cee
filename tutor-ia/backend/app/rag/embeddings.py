@@ -79,6 +79,10 @@ def _crear(proveedor: str, modelo: str) -> Embeddings:
         return EmbeddingsHash()
     if proveedor == "sentence-transformers":
         return EmbeddingsSentenceTransformers(modelo)
+    if proveedor == "e5-onnx":
+        from app.rag.embeddings_onnx import EmbeddingsE5Onnx
+
+        return EmbeddingsE5Onnx(modelo)
     raise ValueError(f"Proveedor de embeddings desconocido: {proveedor}")
 
 

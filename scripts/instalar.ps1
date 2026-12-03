@@ -2,9 +2,9 @@
 # todo portable dentro de moodle-local\. Se puede ejecutar de nuevo: omite lo ya hecho.
 . "$PSScriptRoot\comun.ps1"
 
-$php = if (Test-Path (Join-Path $Descargas 'php.zip')) { @{} } else { PaqueteDePhp }
+$paquetePhp = if (Test-Path (Join-Path $Descargas 'php.zip')) { @{} } else { PaqueteDePhp }
 $zips = @(
-    @{ Nombre = 'php.zip';    Destino = $PhpDir;  Url = $php.Url; Sha256 = $php.Sha256 },
+    @{ Nombre = 'php.zip';    Destino = $PhpDir;  Url = $paquetePhp.Url; Sha256 = $paquetePhp.Sha256 },
     @{ Nombre = 'moodle.zip'; Destino = $MoodleDir; Url = 'https://download.moodle.org/download.php/direct/stable503/moodle-5.3.zip' },
     @{ Nombre = 'pgsql.zip';  Destino = (Join-Path $Local 'pgsql'); Url = 'https://sbp.enterprisedb.com/getfile.jsp?fileid=1260609' }
 )
@@ -30,7 +30,7 @@ foreach ($z in $zips) {
 }
 
 Paso 'Configurando PHP'
-$ini = PhpIni $PhpDir "$Local\php-errores.log"
+$ini = PhpIni $PhpDir "$Local\php-errores.log" 96
 Set-Content -Path (Join-Path $PhpDir 'php.ini') -Value $ini -Encoding ascii
 # Certificados raíz para que PHP pueda descargar paquetes de idioma por HTTPS.
 $cacert = Join-Path $PhpDir 'cacert.pem'
